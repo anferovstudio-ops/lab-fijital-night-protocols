@@ -1,1 +1,1 @@
-{ "type": "module", "private": true, "scripts": { "test": "node tests/run.mjs", "build": "node tools/build-gas.mjs", "dev": "node dev/server.mjs" } }
+{ "type": "module", "private": true, "scripts": { "test": "node tests/run.mjs && node tests/backend.mjs", "build": "node tools/build-gas.mjs", "dev": "node dev/server.mjs" } }
