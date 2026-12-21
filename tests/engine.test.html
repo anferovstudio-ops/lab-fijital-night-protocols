@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Тесты движка</title>
+<style>body{font:16px system-ui;margin:16px;background:#101712;color:#e9f0ea}li{margin:6px 0}.bad{color:#ff7b6b}</style>
+<h1 id="sum">…</h1>
+<ol id="list"></ol>
+<script type="module">
+  import { run } from './engine.test.js';
+  const rules = await (await fetch('../rules.json')).json();
+  const res = await run(rules);
+  const bad = res.filter((r) => !r.ok).length;
+  document.getElementById('sum').textContent = bad ? `Упало: ${bad} из ${res.length}` : `Все ${res.length} тестов прошли`;
+  for (const r of res) {
+    const li = document.createElement('li');
+    li.className = r.ok ? '' : 'bad';
+    li.textContent = r.ok ? r.name : `${r.name}: ${r.error}`;
+    document.getElementById('list').append(li);
+  }
+</script>
+</html>

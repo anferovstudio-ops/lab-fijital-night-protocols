@@ -1,0 +1,38 @@
+{
+  "cardsEnabled": true,
+  "gkPassRuleEnabled": true,
+  "points": { "win": 3, "winPens": 2, "lossPens": 1, "loss": 0 },
+  "techLoss": { "loser": 0, "winner": 5, "lateMinutes": 15 },
+  "lineup": { "min": 5, "max": 10 },
+  "ea": { "halves": 2, "halfMinutes": 5, "minPlayers": 4, "pausePenalty": 1 },
+  "futsal": {
+    "halfSec": 450,
+    "foulWarnFrom": 5,
+    "tenMeterFrom": 6,
+    "redSec": 120,
+    "eaPlayerMinSec": 300,
+    "ownGoalDoubles": true
+  },
+  "shootout": { "kicks": 5 },
+  "cards": {
+    "perHalf": 1,
+    "perTeam": 2,
+    "notBeforeSec": 180,
+    "alertBeforeEndSec": 5,
+    "set": [
+      { "id": "shot", "title": "Буллит или пенальти", "sec": 0, "hint": "Команда выбирает удар, бьющего выбирает соперник" },
+      { "id": "numbers", "title": "Численное преимущество", "sec": 30, "hint": "+1 себе или −1 сопернику. При «−1» соперник сам выбирает, кто уходит" },
+      { "id": "double", "title": "Двойной гол", "sec": 60, "hint": "Гол сыгравшей команды считается за два" },
+      { "id": "gk_hands", "title": "Вратарь без рук", "sec": 60, "hint": "Вратарь соперника не играет руками, иначе пенальти. Менять его на полевого нельзя" },
+      { "id": "gk_play", "title": "Игра через вратаря", "sec": 120, "hint": "Пасы своему вратарю без ограничений" }
+    ]
+  },
+  "groupMatches": 6,
+  "playoff": {
+    "26": { "home": "A1", "away": "B2" },
+    "28": { "home": "B1", "away": "A2" },
+    "30": { "home": "Проигравший ПФ1", "away": "Проигравший ПФ2" },
+    "32": { "home": "Победитель ПФ1", "away": "Победитель ПФ2" }
+  },
+  "semifinals": { "ПФ1": 26, "ПФ2": 28 }
+}

@@ -1,0 +1,5 @@
+.DS_Store
+.env
+.clasp.json
+.claude/
+node_modules/
