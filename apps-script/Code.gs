@@ -563,6 +563,7 @@ function resetProtocols() {
 
 // Запустить один раз из редактора: создаёт листы, запрашивает доступы и проверяет настройки.
 function setup() {
+  if (!SpreadsheetApp.getActiveSpreadsheet()) throw new Error('Скрипт не привязан к таблице. Откройте таблицу «Протоколы» → Расширения → Apps Script и вставьте код там.');
   Object.keys(SHEETS).forEach(sheet_);
   CacheService.getScriptCache().remove('config');
   dropCache_(Object.keys(RULES_DEFAULT.playoff).concat([13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]));
