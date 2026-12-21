@@ -3,7 +3,8 @@ import { t } from './i18n.js';
 import * as tg from './telegram.js';
 import * as api from './api.js';
 import { h, button, ask, guard, toast, copy, closeSheet, keepAwake, mmss, shortName } from './ui.js';
-import { matchScreen, defaultStep } from './match.js';
+import { matchScreen, defaultStep, forgetScreens } from './match.js';
+import { accessSection, resetSection, refreshAccess } from './admin.js';
 
 const { store } = api;
 const root = document.getElementById('app');
@@ -34,6 +35,7 @@ window.addEventListener('hashchange', () => {
   closeSheet();
   nextPoll = 0;
   if (from.name === 'match' && from.no !== current.no) leaveMatch(from.no);
+  if (current.name === 'admin') refreshAccess();
   render();
   window.scrollTo(0, current.name === 'schedule' ? listScroll : 0);
 });
@@ -247,6 +249,7 @@ function adminScreen(tour) {
   const draws = ['A', 'B'].flatMap((g) => tour.tables[g].needsDraw.map((teams) => ({ g, teams })));
   const saved = ['A', 'B'].filter((g) => store.boot.draws[g]);
   return [
+    accessSection(backgroundRender),
     h('section', null, h('h2', null, t.admin.rules), h('div', { class: 'card' }, flag('cardsEnabled', t.admin.cards), flag('gkPassRuleEnabled', t.admin.gk))),
     h('section', null, h('h2', null, t.admin.draw), h('div', { class: 'card' },
       draws.length ? null : h('p', { class: 'muted' }, t.admin.drawNone),
@@ -271,6 +274,7 @@ function adminScreen(tour) {
       const s = await api.syncSchedule();
       toast(s.ok ? t.admin.synced(s.changed) : t.admin.syncFail(s.message), s.ok ? '' : 'bad');
     }), 'ghost'),
+    resetSection(),
   ];
 }
 
@@ -321,7 +325,8 @@ async function poll() {
 // ---------- Старт ----------
 
 api.onChange((kind) => {
-  if (kind === 'data') backgroundRender();
+  if (kind === 'reset') forgetScreens();
+  else if (kind === 'data') backgroundRender();
   else {
     const pill = document.getElementById('sync');
     if (pill) pill.replaceWith(syncPill());

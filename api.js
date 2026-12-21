@@ -129,10 +129,29 @@ export async function loadBoot(maxAgeMs = 0) {
 }
 
 function setTournament(t) {
+  if (t.reset_at && store.boot && store.boot.reset_at !== t.reset_at) forgetBefore(t.reset_at);
   store.boot = t;
   save('user', store.user);
   save('boot', store.boot);
   changed('data');
+}
+
+// Протоколы обнулили: всё, что телефон запомнил раньше, относится к тестовым матчам
+function forgetBefore(time) {
+  const kept = new Set();
+  store.queue = store.queue.filter((op) => {
+    if (op.op === 'void') return kept.has(op.event_id);
+    if (op.event.created_at < time) return false;
+    return kept.add(op.event.event_id);
+  });
+  Object.assign(store, { matches: {}, rejected: [], lead: {}, releases: [] });
+  for (const key of ['queue', 'matches', 'rejected', 'lead', 'releases']) save(key, store[key]);
+  try {
+    Object.keys(localStorage).filter((k) => /^labnight:(lineup|ea):/.test(k)).forEach((k) => localStorage.removeItem(k));
+  } catch (err) {
+    console.warn('localStorage недоступен', err);
+  }
+  changed('reset');
 }
 
 export async function loadMatch(no) {
@@ -246,7 +265,7 @@ export async function flush() {
     retryMs = 0;
     store.fatal = null;
     ops.forEach((op, i) => settle(op, data.results[i]));
-    store.queue.splice(0, ops.length);
+    store.queue = store.queue.filter((op) => !ops.includes(op));
     for (const no of Object.keys(data.states)) {
       const st = data.states[no];
       store.boot.states[no] = st;
@@ -381,6 +400,15 @@ export async function setSetting(key, value) {
   epoch += 1;
   setTournament(data.tournament);
   return data.sync;
+}
+
+export const getAccess = async () => (await post('getAccess', {})).people;
+export const setAccess = async (id, role, name) => (await post('setAccess', { id, role, name })).people;
+
+export async function resetProtocols(confirm) {
+  const data = await post('reset', { confirm });
+  epoch += 1;
+  setTournament(data.tournament);
 }
 
 export async function syncSchedule() {

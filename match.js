@@ -598,6 +598,12 @@ function cancelable(row, open) {
 
 const pens = {};
 
+// После обнуления протоколов номера матчей те же, а выборы на экране уже не относятся к делу
+export function forgetScreens() {
+  alerted.clear();
+  for (const memo of [firstPick, pens]) for (const no of Object.keys(memo)) delete memo[no];
+}
+
 function pensStep(c) {
   const so = E.shootoutState(c.events, c.rules);
   if (c.status !== 'shootout' && !so.kicks.length) return h('p', { class: 'empty' }, t.pens.wait);

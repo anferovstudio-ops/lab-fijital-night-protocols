@@ -107,7 +107,7 @@ export function createBackend({ props, roster, quiet = false }) {
       newTrigger: (name) => ({ timeBased: () => ({ everyMinutes: () => ({ create: () => triggers.push(name) }) }) }),
     },
     CacheService: { getScriptCache: () => ({ get, put, putAll: (o, sec) => Object.entries(o).forEach(([k, v]) => put(k, v, sec)), remove: (k) => cache.delete(k) }) },
-    PropertiesService: { getScriptProperties: () => ({ getProperties: () => ({ ...props }) }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperties: () => ({ ...props }), setProperties: (o) => { for (const [k, v] of Object.entries(o)) props[k] = String(v); } }) },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
     Utilities: {
       newBlob: (s) => ({ getBytes: () => signed(Buffer.from(s, 'utf8')) }),

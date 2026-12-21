@@ -20,6 +20,7 @@ var R_SIDES = ['home', 'away'];
 // Вызывается триггером. Если с прошлого раза ничего не изменилось, сразу выходит.
 function refreshReport() {
   var cache = CacheService.getScriptCache();
+  if (cache.get('resetting')) return;
   var rows = readMatchRows_();
   var settings = settings_();
   var stamp = JSON.stringify([sheet_('events').getLastRow(), settings, Object.keys(rows).map(function (no) { return [no, rows[no].rev]; })]);

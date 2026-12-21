@@ -178,6 +178,57 @@ const tests = {
     assert.equal(Object.keys(be.store.sheets).filter((n) => n.startsWith('events_')).length, 1);
     allOk(batch('sec1', [ev(13, 'foul', 'home')]));
   },
+  'доступ: админ добавляет и убирает людей'() {
+    const access = (who, payload) => act(who, payload ? 'setAccess' : 'getAccess', payload || {});
+    const roles = (r) => r.data.people.map((p) => `${p.id}:${p.role}:${p.name}`);
+    assert.deepEqual(roles(access('admin')), ['100:admin:', '201:secretary:', '202:secretary:']);
+    assert.equal(access('sec1').error.code, 'forbidden');
+    assert.equal(access('viewer').error.code, 'forbidden');
+    assert.equal(access('sec1', { id: '201', role: 'admin' }).error.code, 'forbidden');
+    assert.equal(batch('viewer', [ev(13, 'foul', 'home')]).error.code, 'forbidden');
+
+    assert.deepEqual(roles(access('admin', { id: ' 9000 ', role: 'secretary', name: 'Анна' })).at(-1), '9000:secretary:Анна');
+    assert.deepEqual(roles(access('admin', { id: '9000', role: 'admin', name: 'Анна' })).slice(0, 2), ['100:admin:', '9000:admin:Анна']);
+    assert.equal(access('admin', { id: '201x', role: 'admin' }).error.code, 'bad_id');
+    assert.equal(access('admin', { id: '9000', role: 'owner' }).error.code, 'bad_role');
+    assert.deepEqual(roles(access('admin', { id: '9000', role: null })), ['100:admin:', '201:secretary:', '202:secretary:']);
+  },
+  'доступ: роль начинает и перестаёт действовать сразу, себя убрать нельзя'() {
+    const big = { id: 555000, first_name: 'Новый' };
+    const sign = signInitData(TOKEN, big);
+    const role = () => be.get({ action: 'bootstrap', initData: sign }).data.user.role;
+    assert.equal(role(), 'viewer');
+    act('admin', 'setAccess', { id: '555000', role: 'admin', name: 'Новый' });
+    assert.equal(role(), 'admin');
+    const self = be.post({ initData: sign, action: 'setAccess', payload: { id: '555000', role: null } });
+    assert.equal(self.error.code, 'self');
+    act('admin', 'setAccess', { id: '555000', role: null });
+    assert.equal(role(), 'viewer');
+    assert.equal(be.post({ initData: sign, action: 'setAccess', payload: { id: '555000', role: 'admin' } }).error.code, 'forbidden');
+  },
+  'обнуление из приложения: только админ и только со словом'() {
+    const before = JSON.stringify(makeRoster().sheets['Расписание'].rows);
+    const late = ev(14, 'foul', 'home', { half: 1, clock_sec: 5 });
+    allOk(batch('sec1', play(13, 3, 1)));
+    assert.notEqual(JSON.stringify(roster.sheets['Расписание'].rows), before);
+    assert.equal(act('sec1', 'reset', { confirm: 'СБРОС' }).error.code, 'forbidden');
+    assert.equal(act('admin', 'reset', {}).error.code, 'confirm');
+    assert.equal(boot().data.tournament.states[13].status, 'closed');
+    late.event.created_at = new Date(Date.now() - 1000).toISOString();
+
+    const r = act('admin', 'reset', { confirm: 'СБРОС' });
+    assert.equal(r.ok, true, JSON.stringify(r.error));
+    assert.deepEqual(r.data.tournament.states, {});
+    assert.ok(r.data.tournament.reset_at);
+    assert.equal(boot().data.tournament.reset_at, r.data.tournament.reset_at);
+    assert.equal(JSON.stringify(roster.sheets['Расписание'].rows), before);
+    assert.equal(Object.keys(be.store.sheets).filter((n) => n.startsWith('events_')).length, 1);
+    assert.equal(batch('sec1', [late]).data.results[0].code, 'reset');
+    const next = ev(13, 'foul', 'home', { half: 1, clock_sec: 5 });
+    next.event.created_at = new Date(Date.now() + 5).toISOString();
+    allOk(batch('sec1', [next]));
+    assert.deepEqual(act('admin', 'getAccess', {}).data.people.length, 3);
+  },
   'листы для чтения: матчи, ход, составы, группы'() {
     const text = (name) => be.store.sheets[name].rows.filter((r) => r.some(Boolean));
     be.setup();

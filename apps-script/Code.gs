@@ -42,6 +42,9 @@ function doPost(e) {
         case 'unlock': return unlock_(user, matchNo_(p.match_no));
         case 'setSetting': return setSetting_(user, p.key, p.value);
         case 'syncSchedule': requireAdmin_(user); return { sync: syncSchedule_(readMatchRows_()) };
+        case 'getAccess': requireAdmin_(user); return { people: listAccess_() };
+        case 'setAccess': return setAccess_(user, p.id, p.role, p.name);
+        case 'reset': return resetFromApp_(user, p.confirm);
       }
       throw fail_('bad_action', 'Неизвестное действие');
     } finally {
@@ -76,16 +79,19 @@ function config_() {
   var hit = cache.get('config');
   if (hit) return JSON.parse(hit);
   var p = PropertiesService.getScriptProperties().getProperties();
-  var ids = function (s) { return String(s || '').split(',').map(function (x) { return x.trim(); }).filter(String); };
   var cfg = {
     secret: p.BOT_TOKEN ? Utilities.computeHmacSha256Signature(bytes_(p.BOT_TOKEN.trim()), bytes_('WebAppData')) : null,
-    admins: ids(p.ADMIN_IDS),
-    secretaries: ids(p.SECRETARY_IDS),
+    admins: ids_(p.ADMIN_IDS),
+    secretaries: ids_(p.SECRETARY_IDS),
     roster: String(p.ROSTER_SHEET_ID || '').trim(),
     dev: p.DEV_MODE === 'true',
   };
   cache.put('config', JSON.stringify(cfg), 60);
   return cfg;
+}
+
+function ids_(s) {
+  return String(s || '').split(',').map(function (x) { return x.trim(); }).filter(String);
 }
 
 function bytes_(s) {
@@ -121,6 +127,39 @@ function requireAdmin_(user) {
   if (user.role !== 'admin') throw fail_('forbidden', 'Это может только админ');
 }
 
+// ---------- Доступ ----------
+
+// Списки живут в Script Properties, как и при ручной настройке. Имена, введённые админом, — в ACCESS_NAMES.
+function listAccess_() {
+  var p = PropertiesService.getScriptProperties().getProperties();
+  var names = JSON.parse(p.ACCESS_NAMES || '{}');
+  var admins = ids_(p.ADMIN_IDS);
+  return admins.concat(ids_(p.SECRETARY_IDS)).filter(function (id, i, all) { return all.indexOf(id) === i; }).map(function (id) {
+    return { id: id, role: admins.indexOf(id) >= 0 ? 'admin' : 'secretary', name: names[id] || '' };
+  });
+}
+
+function setAccess_(user, id, role, name) {
+  requireAdmin_(user);
+  id = String(id || '').trim();
+  if (!/^\d{4,15}$/.test(id)) throw fail_('bad_id', 'Telegram ID состоит только из цифр');
+  if (['admin', 'secretary', null].indexOf(role) < 0) throw fail_('bad_role', 'Неизвестная роль');
+  if (id === user.id && role !== 'admin') throw fail_('self', 'Себя лишить доступа нельзя, это может другой админ');
+  var props = PropertiesService.getScriptProperties();
+  var p = props.getProperties();
+  var names = JSON.parse(p.ACCESS_NAMES || '{}');
+  var without = function (list) { return ids_(list).filter(function (x) { return x !== id; }); };
+  var admins = without(p.ADMIN_IDS);
+  var secretaries = without(p.SECRETARY_IDS);
+  if (role) (role === 'admin' ? admins : secretaries).push(id);
+  delete names[id];
+  if (role && name) names[id] = String(name).trim().slice(0, 60);
+  props.setProperties({ ADMIN_IDS: admins.join(','), SECRETARY_IDS: secretaries.join(','), ACCESS_NAMES: JSON.stringify(names) });
+  CacheService.getScriptCache().remove('config');
+  audit_(user, 'setAccess', { id: id, role: role });
+  return { people: listAccess_() };
+}
+
 // ---------- Листы ----------
 
 // Все листы в текстовом формате: иначе «3:1» станет временем, а команда «617» числом.
@@ -128,7 +167,14 @@ function sheet_(name) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sh = ss.getSheetByName(name);
   if (sh) return sh;
-  sh = ss.insertSheet(name);
+  try {
+    sh = ss.insertSheet(name);
+  } catch (err) {
+    // Во время обнуления лист мог только что создать другой запрос
+    sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
+    if (sh) return sh;
+    throw err;
+  }
   sh.getRange(1, 1, sh.getMaxRows(), sh.getMaxColumns()).setNumberFormat('@');
   sh.getRange(1, 1, 1, SHEETS[name].length).setValues([SHEETS[name]]);
   sh.setFrozenRows(1);
@@ -257,7 +303,7 @@ function bootstrap_() {
     var states = {};
     var rows = readMatchRows_();
     Object.keys(rows).forEach(function (no) { states[no] = matchPublic_(rows[no]); });
-    return { teams: src.teams, schedule: src.schedule, rules: rules_(settings), draws: { A: settings.draw_A || null, B: settings.draw_B || null }, states: states };
+    return { teams: src.teams, schedule: src.schedule, rules: rules_(settings), draws: { A: settings.draw_A || null, B: settings.draw_B || null }, states: states, reset_at: settings.reset_at || '' };
   });
 }
 
@@ -325,6 +371,7 @@ function applyOps_(user, ops) {
   var voided = [];
   var touched = {};
   var isClosed = {};
+  var settings = settings_();
 
   var checkAccess = function (no) {
     var m = matches[no] || (matches[no] = { match_no: no, rev: 0, lock_id: '', lock_name: '', state: {} });
@@ -349,6 +396,7 @@ function applyOps_(user, ops) {
           return { event_id: id, ok: true };
         }
         var ev = cleanEvent_(op.event, user);
+        if (settings.reset_at && ev.created_at < settings.reset_at) throw fail_('reset', 'Протоколы обнулили, эта запись устарела');
         checkAccess(Number(ev.match_no));
         byId[id] = ev;
         added.push(ev);
@@ -381,7 +429,7 @@ function applyOps_(user, ops) {
 
   var nos = Object.keys(touched).map(Number);
   var all = rows.concat(added);
-  var rules = rules_(settings_());
+  var rules = rules_(settings);
   var tableChanged = false;
   var reopened = [];
   nos.forEach(function (no) {
@@ -546,19 +594,42 @@ function writeStandings_(tables) {
   writeRows_('standings', 2, rows);
 }
 
-// Запускать только руками из редактора, перед турниром: убирает тестовые матчи.
-// Старые листы не удаляет, а переименовывает; в расписании очищает только счёт закрытых в приложении матчей.
+function resetFromApp_(user, confirm) {
+  requireAdmin_(user);
+  if (confirm !== 'СБРОС') throw fail_('confirm', 'Обнуление не подтверждено');
+  var matches = readMatchRows_();
+  audit_(user, 'reset', { matches: Object.keys(matches).map(function (no) { return no + ' ' + matches[no].score; }) });
+  reset_();
+  return { tournament: bootstrap_() };
+}
+
+// Для запуска из редактора. То же самое есть в приложении: Админ → Обнулить протоколы.
 function resetProtocols() {
+  reset_();
+  setup();
+}
+
+// Старые листы не удаляет, а переименовывает; в расписании очищает только счёт закрытых в приложении матчей.
+function reset_() {
   var matches = readMatchRows_();
   var closed = Object.keys(matches).filter(function (no) { return matches[no].state.status === 'closed'; }).map(Number);
   Object.keys(matches).forEach(function (no) { matches[no].state = {}; });
   if (closed.length) {
     var sync = syncSchedule_(matches, closed);
-    if (!sync.ok) throw new Error('Расписание не очищено, сброс остановлен: ' + sync.message);
+    if (!sync.ok) throw fail_('sync', 'Расписание не очищено, обнуление остановлено: ' + sync.message);
   }
-  var stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  ['events', 'matches', 'standings', 'settings'].forEach(function (name) { sheet_(name).setName(name + '_' + stamp); });
-  setup();
+  CacheService.getScriptCache().put('resetting', '1', 60);
+  var now = new Date().toISOString();
+  ['events', 'matches', 'standings', 'settings'].forEach(function (name) { sheet_(name).setName(name + '_' + now.replace(/[:.]/g, '-')); });
+  Object.keys(SHEETS).forEach(sheet_);
+  // По этой метке телефоны удаляют у себя старые данные, а сервер отклоняет опоздавшие события
+  writeRows_('settings', 2, [{ key: 'reset_at', value: JSON.stringify(now) }]);
+  dropCache_(allMatchNos_());
+  CacheService.getScriptCache().remove('resetting');
+}
+
+function allMatchNos_() {
+  return Object.keys(RULES_DEFAULT.playoff).concat([13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]);
 }
 
 // Запускать из редактора после установки и после обновления кода: создаёт листы, запрашивает доступы и проверяет настройки. Данные не трогает.
@@ -566,7 +637,7 @@ function setup() {
   if (!SpreadsheetApp.getActiveSpreadsheet()) throw new Error('Скрипт не привязан к таблице. Откройте таблицу «Протоколы» → Расширения → Apps Script и вставьте код там.');
   Object.keys(SHEETS).forEach(sheet_);
   CacheService.getScriptCache().remove('config');
-  dropCache_(Object.keys(RULES_DEFAULT.playoff).concat([13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]));
+  dropCache_(allMatchNos_());
   CacheService.getScriptCache().remove('source:0');
   var cfg = config_();
   var src = source_();
