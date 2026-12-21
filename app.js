@@ -190,7 +190,7 @@ function matchCard(row, m, st, isEa) {
     return h('div', { class: `side ${won ? 'won' : ''}` }, h('span', null, m[team]), h('b', null, score ? String(score[team]) : '', pens ? h('i', null, ` (${pens[team]})`) : null));
   };
   return h('a', { class: 'match', href: `#/m/${m.no}/${isEa && st.ea ? 'ea' : defaultStep(st.status)}` },
-    h('div', { class: 'match-top' }, h('span', null, `№ ${row.no} · ${row.time} · ${row.place}`), badge(status)),
+    h('div', { class: 'match-top' }, h('span', null, `№ ${row.no} · ${row.time} · ${isEa ? t.stages.ea : t.stages.futsal}`), badge(status)),
     side('home'), side('away'),
     st.lock && !isEa && !isGuest() ? h('small', { class: 'muted' }, t.match.ledBy(st.lock.name)) : null);
 }
@@ -198,31 +198,32 @@ function matchCard(row, m, st, isEa) {
 function scheduleScreen(tour) {
   const canLead = !isGuest();
   const byNo = {};
-  for (const m of tour.matches) {
-    byNo[m.no] = { m, ea: false };
-    byNo[m.eaNo] = { m, ea: true };
-  }
-  const group = tour.matches.filter((m) => !m.playoff);
-  const auto = group.some((m) => !tour.states[m.no].ea && tour.states[m.no].status !== 'closed') ? 'ea' : group.some((m) => tour.states[m.no].status !== 'closed') ? 'futsal' : 'playoff';
+  for (const x of tour.timeline) if (x.m) byNo[x.r.no] = { m: x.m, ea: x.isEa };
+  // Зритель видит всё по времени, секретарь — только то, что ещё не сыграно
+  const ahead = tour.timeline.filter((x) => !canLead || !x.done);
+  const auto = ahead.some((x) => x.m) ? 'now' : 'playoff';
   const active = stage || auto;
   const stageOf = (r) => (r.no <= 12 ? 'ea' : r.no <= 24 ? 'futsal' : 'playoff');
-  const rows = store.boot.schedule.filter((r) => (active === 'mine' ? byNo[r.no] && api.isMine(byNo[r.no].m.no) : stageOf(r) === active));
+  const rows = active === 'now' ? ahead.map((x) => x.r)
+    : active === 'playoff' ? store.boot.schedule.filter((r) => stageOf(r) === active)
+      : tour.timeline.filter((x) => (active === 'mine' ? x.m && api.isMine(x.m.no) : stageOf(x.r) === active)).map((x) => x.r);
   const block = (title, list) => list.length
     ? h('section', null, h('h2', null, title), list.map((r) => {
       const x = byNo[r.no];
       if (!x) return h('div', { class: 'match' }, h('div', { class: 'match-top' }, h('span', null, `№ ${r.no} · ${r.time}`)), h('div', { class: 'side' }, h('span', null, r.stage)));
       const st = tour.states[x.m.no];
-      return [r.no > 24 && x.ea ? h('h3', null, t.playoff[x.m.no]) : null, matchCard(r, x.m, st, x.ea)];
+      return [r.no > 24 && (x.ea || active === 'now') ? h('h3', null, t.playoff[x.m.no]) : null, matchCard(r, x.m, st, x.ea)];
     }))
     : null;
   return [
-    h('div', { class: 'seg stages' }, ['ea', 'futsal', 'playoff'].concat(canLead ? ['mine'] : []).map((s) =>
-      button(t.stages[s], () => { stage = s === auto ? null : s; render(); window.scrollTo(0, 0); }, s === active ? 'on' : '', { 'aria-pressed': String(s === active) }))),
+    h('div', { class: 'seg stages' }, ['now', 'ea', 'futsal', 'playoff'].concat(canLead ? ['mine'] : []).map((s) =>
+      button(s === 'now' && !canLead ? t.watch.stageNow : t.stages[s], () => { stage = s === auto ? null : s; render(); window.scrollTo(0, 0); }, s === active ? 'on' : '', { 'aria-pressed': String(s === active) }))),
     rows.length ? null : h('p', { class: 'empty' }, t.noMine),
+    active === 'now' ? block(t.blocks.now, rows) : [
     block(t.blocks.ea, rows.filter((r) => r.no <= 12)),
     block(t.blocks.futsal, rows.filter((r) => r.no > 12 && r.no <= 24)),
     block(t.blocks.playoff, rows.filter((r) => r.no > 24 && byNo[r.no])),
-    block(t.blocks.award, rows.filter((r) => !byNo[r.no])),
+    block(t.blocks.award, rows.filter((r) => !byNo[r.no]))],
     canLead ? button(t.watch.asGuest, () => { asGuest = true; render(); window.scrollTo(0, 0); }, 'ghost') : null,
     h('p', { class: 'foot' }, h('a', { href: '#/me' }, t.tabs.me)),
   ];

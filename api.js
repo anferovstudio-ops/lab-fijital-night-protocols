@@ -196,13 +196,26 @@ export function stateOf(no) {
   return Object.assign({}, server, matchSummary(eventsOf(no), store.boot.rules));
 }
 
+// Турнир идёт с вечера до утра: время до полудня относится к следующему дню
+function timeKey(time) {
+  const x = /^(\d{1,2}):(\d{2})/.exec(time || '');
+  return x ? ((Number(x[1]) + 12) % 24) * 60 + Number(x[2]) : 9999;
+}
+
 export function getTournament() {
   const { schedule, rules, draws } = store.boot;
   const matches = pairSchedule(schedule, rules);
   const states = {};
   for (const m of matches) states[m.no] = stateOf(m.no);
   const t = tournament(matches, states, rules, draws);
-  return Object.assign(t, { states });
+  // EA FC и футзал идут вперемешку, поэтому порядок задаёт время, а не номер
+  const timeline = schedule.map((r) => {
+    const m = t.matches.find((x) => x.no === r.no || x.eaNo === r.no) || null;
+    const isEa = Boolean(m) && m.no !== r.no;
+    const st = m && states[m.no];
+    return { r, m, isEa, done: Boolean(st) && (st.status === 'closed' || (isEa && Boolean(st.ea))) };
+  }).sort((a, b) => timeKey(a.r.time) - timeKey(b.r.time));
+  return Object.assign(t, { states, timeline });
 }
 
 export function lockOf(no) {

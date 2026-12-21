@@ -41,9 +41,9 @@ function card(m, st) {
     side('home'), side('away'));
 }
 
-function nextRow(r, m, isEa) {
+function nextRow({ r, m, isEa }) {
   return h('a', { class: 'match', href: `#/m/${m.no}` },
-    h('div', { class: 'match-top' }, h('span', null, `${r.time} · ${isEa ? `EA FC, ${r.place}` : t.stages.futsal}`), h('span', null, stageName(m))),
+    h('div', { class: 'match-top' }, h('span', null, `${r.time} · ${isEa ? t.stages.ea : t.stages.futsal}`), h('span', null, stageName(m))),
     h('div', { class: 'side' }, h('span', null, `${m.home} – ${m.away}`)));
 }
 
@@ -53,12 +53,7 @@ export function homeScreen(tour) {
   const playing = matches.filter((m) => PLAYING.includes(at(m).status));
   const waiting = matches.filter((m) => !m.playoff && ['draft', 'ready'].includes(at(m).status));
   const done = matches.filter((m) => DONE.includes(at(m).status)).reverse();
-  const next = store.boot.schedule.flatMap((r) => {
-    const ea = matches.find((m) => m.eaNo === r.no);
-    const m = ea || matches.find((x) => x.no === r.no);
-    if (!m || PLAYING.includes(at(m).status) || DONE.includes(at(m).status) || (ea && at(m).ea)) return [];
-    return [nextRow(r, m, Boolean(ea))];
-  }).slice(0, 3);
+  const next = tour.timeline.filter(({ m, done: over }) => m && !over && !PLAYING.includes(at(m).status) && !DONE.includes(at(m).status)).slice(0, 3).map(nextRow);
   const block = (title, nodes) => (nodes.length ? h('section', null, h('h2', null, title), nodes) : null);
   return [
     playing.length ? block(w.now, playing.map((m) => card(m, at(m)))) : h('p', { class: 'empty' }, w.nothing),
@@ -101,7 +96,7 @@ export function watchScreen(m, ctx) {
   const c = { m, rules, events };
   const tab = (id) => button(w.views[id], () => { view = id; ctx.render(); }, id === view ? 'on' : '', { 'aria-pressed': String(id === view) });
   return [
-    h('p', { class: 'match-title muted' }, `${stageName(m)} · ${m.time}`),
+    h('p', { class: 'match-title muted' }, `${stageName(m)} · ${w.times(m)}`),
     board(c, st, ctx),
     m.ready ? [
       h('div', { class: 'seg' }, tab('feed'), tab('squads')),

@@ -115,7 +115,7 @@ function lineupStep(c) {
   const last = E.live(c.events).filter((e) => e.type === 'lineup').pop();
   const all = { home: c.roster('home'), away: c.roster('away') };
   const fromEvent = () => lineup || { home: all.home, away: all.away, ea_players: { home: [], away: [] } };
-  const draft = c.edit ? draftStore(`lineup:${c.m.no}:${last ? last.event_id : 'new'}`, () => JSON.parse(JSON.stringify(fromEvent()))) : { value: fromEvent() };
+  const draft = c.edit ? draftStore(`lineup:${c.m.no}:${c.m.home}:${c.m.away}:${last ? last.event_id : 'new'}`, () => JSON.parse(JSON.stringify(fromEvent()))) : { value: fromEvent() };
   const { value } = draft;
   const { min, max } = c.rules.lineup;
 
@@ -215,27 +215,25 @@ export function waitsFutsal(c) {
   return !c.m.playoff && ['draft', 'ready'].includes(c.status);
 }
 
-function nextUp(c, drafted) {
-  const { matches, states } = c.ctx.tour;
+// Ближайшие по времени матчи, которые можно вести прямо сейчас
+function nextUp(c) {
+  const { states, timeline } = c.ctx.tour;
   const free = (m) => { const lock = lockOf(m.no); return !lock || lock.id === store.user.id; };
-  const group = matches.filter((m) => !m.playoff && free(m));
-  const ea = group.filter((m) => m.no !== c.m.no && ['new', 'lineup', 'ea'].includes(states[m.no].status));
-  const later = ea.filter((m) => m.eaNo > c.m.eaNo);
-  const next = later.find((m) => m.eaPlace === c.m.eaPlace) || later[0] || ea[0];
-  if (next) return { m: next, step: defaultStep(states[next.no].status), text: t.ea.next(next) };
-  const futsal = drafted ? c.m : group.find((m) => ['draft', 'ready'].includes(states[m.no].status));
-  return futsal ? { m: futsal, step: drafted ? 'futsal' : defaultStep(states[futsal.no].status), text: t.ea.nextFutsal(futsal) } : null;
+  return timeline.filter(({ m, isEa, done }) => m && m.ready && !done && free(m) && (isEa ? ['new', 'lineup', 'ea'] : ['draft', 'ready']).includes(states[m.no].status))
+    .map(({ m, isEa }) => ({ m, step: defaultStep(states[m.no].status), text: isEa ? t.ea.next(m) : t.ea.nextFutsal(m) }));
 }
 
-function betweenPanel(c, drafted) {
-  const next = nextUp(c, drafted);
-  if (next) c.ctx.main(next.text, () => c.ctx.go(`m/${next.m.no}/${next.step}`));
+function betweenPanel(c) {
+  const list = nextUp(c);
+  const open = (x) => c.ctx.go(`m/${x.m.no}/${x.step}`);
+  const own = list.slice(3).filter((x) => x.m.no === c.m.no);
+  if (list.length) c.ctx.main(list[0].text, () => open(list[0]));
   const pickCards = c.status === 'draft';
   return h('section', { class: 'card' },
     h('h2', null, t.ea.later(c.m)),
-    drafted && next.m.no !== c.m.no ? button(t.ea.nextFutsal(c.m), () => c.ctx.go(`m/${c.m.no}/futsal`)) : null,
     pickCards ? [h('p', { class: 'muted' }, t.ea.cards), button(t.ea.cardsNow, () => c.ctx.go(`m/${c.m.no}/draft`))] : null,
     h('p', { class: 'muted' }, t.ea.free),
+    list.slice(1, 3).concat(own).map((x) => button(x.text, () => open(x), 'wrap')),
     button(t.ea.list, () => c.ctx.list(), 'ghost'));
 }
 
@@ -260,7 +258,7 @@ function draftStep(c) {
         h('b', null, card.title), h('small', null, card.hint), team ? h('em', null, c.m[team]) : d.done ? h('em', { class: 'muted' }, t.draft.left) : null);
     })),
     c.edit && d.picks.length && !E.currentHalf(c.events) ? button(t.draft.undo, () => c.cancel(d.picks[d.picks.length - 1].event_id), 'ghost') : null,
-    between ? betweenPanel(c, true) : null,
+    between ? betweenPanel(c) : null,
   ];
 }
 
@@ -653,8 +651,10 @@ function finalStep(c) {
     c.ctx.main(t.final.close, async () => { if (await ask(t.final.closeConfirm, t.final.close)) c.emit('close', {}); });
   }
 
+  const next = c.status === 'closed' && store.user.role !== 'viewer' ? nextUp(c)[0] : null;
   return [
     result.winner ? h('p', { class: 'ok center' }, t.final.winner(c.m[result.winner])) : null,
+    next ? button(next.text, () => c.ctx.go(`m/${next.m.no}/${next.step}`), 'primary big wrap') : null,
     summary(c).map((s) => block(s.title, s.rows.map((r) => line(r[0], r[1])))),
     minutes ? block(t.final.minutes, minutes.map((x) => h('div', { class: `line ${x.ok ? '' : 'bad-text'}` }, h('span', null, `${shortName(x.player)} · ${c.m[x.team]}`), h('b', null, mmss(x.sec))))) : null,
     canSign ? h('section', { class: 'card' },

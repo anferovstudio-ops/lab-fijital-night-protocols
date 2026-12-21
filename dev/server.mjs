@@ -4,12 +4,12 @@ import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createBackend, signInitData } from './gas-shim.mjs';
-import { makeRoster, PROPS, TOKEN, USERS } from './fixture.mjs';
+import { makeFinalRoster, PROPS, TOKEN, USERS } from './fixture.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const port = Number(process.env.PORT || 8080);
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.css': 'text/css', '.mjs': 'text/javascript' };
-const roster = makeRoster();
+const roster = makeFinalRoster();
 const backend = createBackend({ props: { ...PROPS, DEV_MODE: 'true' }, roster });
 
 createServer(async (req, res) => {
