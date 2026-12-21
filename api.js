@@ -1,0 +1,338 @@
+import { CONFIG } from './config.js';
+import { pairSchedule, tournament, matchSummary } from './engine.js';
+
+const PREFIX = 'labnight:';
+const load = (key, fallback) => {
+  try {
+    const v = localStorage.getItem(PREFIX + key);
+    return v === null ? fallback : JSON.parse(v);
+  } catch {
+    return fallback;
+  }
+};
+const save = (key, value) => {
+  try {
+    localStorage.setItem(PREFIX + key, JSON.stringify(value));
+  } catch (err) {
+    console.warn('localStorage недоступен', err);
+  }
+};
+
+const params = new URLSearchParams(location.search);
+const auth = { initData: '', dev: params.get('dev') === '1' ? '1' : '' };
+
+export const store = {
+  user: load('user', null),
+  boot: load('boot', null),
+  matches: load('matches', {}),
+  queue: load('queue', []),
+  rejected: load('rejected', []),
+  lead: load('lead', {}),
+  online: true,
+  fatal: null,
+};
+
+let listener = () => {};
+export const onChange = (fn) => { listener = fn; };
+const changed = (kind) => listener(kind);
+
+export const setAuth = (initData) => { auth.initData = initData; };
+export const hasAuth = () => Boolean(auth.initData || auth.dev);
+export const isConfigured = () => !CONFIG.APPS_SCRIPT_URL.startsWith('PASTE_');
+
+// ---------- Время ----------
+// Часы идут по performance.now() от серверного времени. Он может стоять, пока телефон спит, поэтому после пробуждения якорь ставится заново.
+
+const clock = { lo: null, hi: null, offset: load('offset', 0), server: 0, perf: 0 };
+
+function anchor() {
+  clock.server = Date.now() + clock.offset;
+  clock.perf = performance.now();
+}
+anchor();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) anchor(); });
+
+export const serverNow = () => clock.server + (performance.now() - clock.perf);
+
+function syncClock(server, sent, received) {
+  let lo = server - received;
+  let hi = server - sent;
+  if (clock.lo !== null && lo <= clock.hi && clock.lo <= hi) {
+    lo = Math.max(lo, clock.lo);
+    hi = Math.min(hi, clock.hi);
+  }
+  clock.lo = lo;
+  clock.hi = hi;
+  clock.offset = Math.round(lo + Math.min(300, (hi - lo) / 2));
+  save('offset', clock.offset);
+  anchor();
+}
+
+// ---------- Запросы ----------
+
+export class ApiError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+  }
+}
+
+async function send(url, init) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 30000);
+  const sent = Date.now();
+  let json;
+  try {
+    const res = await fetch(url, Object.assign({ signal: ctrl.signal, redirect: 'follow' }, init));
+    json = await res.json();
+  } catch {
+    setOnline(false);
+    throw new ApiError('network', 'Нет связи с сервером');
+  } finally {
+    clearTimeout(timer);
+  }
+  setOnline(true);
+  syncClock(json.server_now, sent, Date.now());
+  if (!json.ok) throw new ApiError(json.error.code, json.error.message);
+  return json.data;
+}
+
+function setOnline(value) {
+  if (store.online === value) return;
+  store.online = value;
+  changed('sync');
+}
+
+const get = (query) => send(`${CONFIG.APPS_SCRIPT_URL}?${new URLSearchParams(Object.assign({}, auth, query))}`);
+const post = (action, payload) =>
+  send(CONFIG.APPS_SCRIPT_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify(Object.assign({}, auth, { action, payload })),
+  });
+
+// ---------- Чтение ----------
+
+let bootAt = 0;
+// Растёт с каждой применённой записью: ответ на чтение, начатое раньше, уже устарел и отбрасывается
+let epoch = 0;
+
+export async function loadBoot(maxAgeMs = 0) {
+  if (store.boot && Date.now() - bootAt < maxAgeMs) return;
+  const started = epoch;
+  const data = await get({ action: 'bootstrap' });
+  if (started !== epoch) return;
+  bootAt = Date.now();
+  store.user = data.user;
+  setTournament(data.tournament);
+}
+
+function setTournament(t) {
+  store.boot = t;
+  save('user', store.user);
+  save('boot', store.boot);
+  changed('data');
+}
+
+export async function loadMatch(no) {
+  const known = store.matches[no];
+  const started = epoch;
+  const data = await get(Object.assign({ action: 'match', no }, known ? { rev: known.rev } : {}));
+  if (!data.unchanged && started === epoch) putMatch(data);
+}
+
+function putMatch(view) {
+  const { no, events, rev, lock, ...state } = view;
+  store.matches[no] = { events, rev, lock };
+  store.boot.states[no] = Object.assign({ rev, lock }, state);
+  save('matches', store.matches);
+  save('boot', store.boot);
+  changed('data');
+}
+
+export function eventsOf(no) {
+  const events = ((store.matches[no] || {}).events || []).slice();
+  const index = new Map(events.map((e, i) => [e.event_id, i]));
+  for (const op of store.queue) {
+    if (op.op === 'add' && op.event.match_no === no && !index.has(op.event.event_id)) {
+      index.set(op.event.event_id, events.length);
+      events.push(Object.assign({ pending: true }, op.event));
+    }
+    if (op.op === 'void' && op.match_no === no && index.has(op.event_id)) {
+      const i = index.get(op.event_id);
+      events[i] = Object.assign({}, events[i], { voided_by: store.user.id });
+    }
+  }
+  return events;
+}
+
+const opMatch = (op) => (op.op === 'add' ? op.event.match_no : op.match_no);
+
+export function stateOf(no) {
+  const server = store.boot.states[no] || { status: 'new', lock: null };
+  if (!store.queue.some((op) => opMatch(op) === no)) return server;
+  return Object.assign({}, server, matchSummary(eventsOf(no), store.boot.rules));
+}
+
+export function getTournament() {
+  const { schedule, rules, draws } = store.boot;
+  const matches = pairSchedule(schedule, rules);
+  const states = {};
+  for (const m of matches) states[m.no] = stateOf(m.no);
+  const t = tournament(matches, states, rules, draws);
+  return Object.assign(t, { states });
+}
+
+export const lockOf = (no) => (store.boot.states[no] || {}).lock || null;
+
+export function isLeader(no) {
+  const lock = lockOf(no);
+  return lock ? lock.id === store.user.id : Boolean(store.lead[no] && store.user.role !== 'viewer');
+}
+
+// ---------- Очередь ----------
+
+function uuid() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 15) | 64;
+  b[8] = (b[8] & 63) | 128;
+  const hex = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
+}
+
+export function addEvent(no, type, fields) {
+  const event = Object.assign(
+    { event_id: uuid(), match_no: no, type, team: null, player: null, half: 0, clock_sec: 0, data: {}, created_at: new Date(serverNow()).toISOString(), voided_by: null },
+    fields,
+    { author_id: store.user.id, author_name: store.user.name }
+  );
+  enqueue({ op: 'add', event });
+  return event;
+}
+
+export function voidEvent(no, eventId) {
+  enqueue({ op: 'void', match_no: no, event_id: eventId });
+}
+
+function enqueue(op) {
+  store.queue.push(op);
+  save('queue', store.queue);
+  changed('data');
+  schedule(250);
+}
+
+let flushing = false;
+let retryMs = 0;
+let timer = null;
+
+function schedule(ms) {
+  clearTimeout(timer);
+  timer = setTimeout(flush, ms);
+}
+
+export async function flush() {
+  if (flushing || !store.queue.length || !hasAuth()) return;
+  flushing = true;
+  const ops = store.queue.slice(0, 50);
+  try {
+    const data = await post('batch', { ops });
+    epoch += 1;
+    retryMs = 0;
+    store.fatal = null;
+    ops.forEach((op, i) => settle(op, data.results[i]));
+    store.queue.splice(0, ops.length);
+    for (const no of Object.keys(data.states)) {
+      const st = data.states[no];
+      store.boot.states[no] = st;
+      if (store.matches[no]) store.matches[no].lock = st.lock;
+      if (st.status === 'closed' && !st.lock) store.lead[no] = false;
+    }
+    if (data.sync && !data.sync.ok) store.rejected.push({ message: `Счёт не записан в расписание: ${data.sync.message}`, sync: true });
+    save('queue', store.queue);
+    save('lead', store.lead);
+    save('matches', store.matches);
+    save('boot', store.boot);
+    save('rejected', store.rejected);
+    changed('data');
+    const refused = new Set(ops.filter((op, i) => !data.results[i].ok).map(opMatch));
+    refused.forEach((no) => loadMatch(no).catch(() => {}));
+  } catch (err) {
+    retryMs = Math.min(30000, retryMs ? retryMs * 2 : 1000);
+    store.fatal = ['auth', 'forbidden', 'setup'].includes(err.code) ? err.message : null;
+    changed('sync');
+  } finally {
+    flushing = false;
+    if (store.queue.length) schedule(retryMs || 50);
+  }
+}
+
+function settle(op, result) {
+  const no = opMatch(op);
+  if (!result.ok) {
+    store.rejected.push({ op, code: result.code, message: result.message });
+    return;
+  }
+  const m = store.matches[no] || (store.matches[no] = { events: [], rev: -1, lock: null });
+  const i = m.events.findIndex((e) => e.event_id === (op.op === 'add' ? op.event.event_id : op.event_id));
+  if (op.op === 'add' && i < 0) m.events.push(op.event);
+  if (op.op === 'void' && i >= 0) m.events[i].voided_by = store.user.id;
+}
+
+export function retryRejected() {
+  const ops = store.rejected.filter((r) => r.op).map((r) => r.op);
+  store.rejected = [];
+  store.queue.push(...ops);
+  save('rejected', store.rejected);
+  save('queue', store.queue);
+  changed('data');
+  schedule(0);
+}
+
+export function dropRejected() {
+  store.rejected = [];
+  save('rejected', store.rejected);
+  changed('data');
+}
+
+window.addEventListener('online', () => { retryMs = 0; schedule(0); });
+window.addEventListener('offline', () => setOnline(false));
+document.addEventListener('visibilitychange', () => { if (!document.hidden) schedule(0); });
+
+// ---------- Действия ----------
+
+export async function takeLock(no, force) {
+  try {
+    const view = await post('lock', { match_no: no, force: Boolean(force) });
+    epoch += 1;
+    putMatch(view);
+  } catch (err) {
+    if (err.code !== 'network' || lockOf(no)) throw err;
+  }
+  store.lead[no] = true;
+  save('lead', store.lead);
+  changed('data');
+}
+
+export async function releaseLock(no) {
+  if (store.queue.some((op) => opMatch(op) === no)) await flush();
+  if (store.queue.some((op) => opMatch(op) === no)) throw new ApiError('queue', 'Сначала дождитесь отправки событий');
+  const view = await post('unlock', { match_no: no });
+  epoch += 1;
+  store.lead[no] = false;
+  putMatch(view);
+  save('lead', store.lead);
+}
+
+export const isMine = (no) => no in store.lead || (lockOf(no) || {}).id === store.user.id;
+
+export async function setSetting(key, value) {
+  const data = await post('setSetting', { key, value });
+  epoch += 1;
+  setTournament(data.tournament);
+  return data.sync;
+}
+
+export async function syncSchedule() {
+  return (await post('syncSchedule', {})).sync;
+}

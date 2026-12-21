@@ -165,6 +165,19 @@ const tests = {
     assert.equal(row(13)[8], '3:2');
     assert.equal(be.store.sheets.events.rows.length, ops.length + 1);
   },
+  'сброс тестовых данных: копии остаются, расписание возвращается, ручное не тронуто'() {
+    const before = JSON.stringify(makeRoster().sheets['Расписание'].rows);
+    for (let no = 13; no <= 24; no++) allOk(batch('sec1', play(no, 3 + (no % 3), 1)));
+    act('admin', 'setSetting', { key: 'cardsEnabled', value: false });
+    assert.equal(row(25)[5], '30m');
+    be.reset();
+    assert.equal(JSON.stringify(roster.sheets['Расписание'].rows), before);
+    assert.equal(be.get({ action: 'match', no: '13', initData: init.viewer }).data.events.length, 0);
+    const t = boot().data.tournament;
+    assert.deepEqual([Object.keys(t.states).length, t.rules.cardsEnabled], [0, true]);
+    assert.equal(Object.keys(be.store.sheets).filter((n) => n.startsWith('events_')).length, 1);
+    allOk(batch('sec1', [ev(13, 'foul', 'home')]));
+  },
   'настройка перекрывает rules.json'() {
     act('admin', 'setSetting', { key: 'cardsEnabled', value: false });
     assert.equal(boot().data.tournament.rules.cardsEnabled, false);

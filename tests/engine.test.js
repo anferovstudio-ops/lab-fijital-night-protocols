@@ -158,11 +158,12 @@ export async function run(rules) {
     eq(E.shootoutState(list, rules).winner, 'home');
   });
 
-  test('изменённая заявка сбрасывает подтверждения', () => {
-    const lu = () => ev('lineup', null, 0, 0, { home: [], away: [], ea_players: { home: [], away: [] } });
-    const list = [lu(), ev('lineup_confirmed', 'home', 0, 0), ev('lineup_confirmed', 'away', 0, 0)];
+  test('изменённая заявка сбрасывает подтверждение только своей команды', () => {
+    const lu = (home, away) => ev('lineup', null, 0, 0, { home, away, ea_players: { home: [], away: [] } });
+    const list = [lu(['A'], ['B']), ev('lineup_confirmed', 'home', 0, 0), lu(['A'], ['B', 'C']), ev('lineup_confirmed', 'away', 0, 0)];
     eq(E.statusOf(list, rules), 'ea');
-    eq(E.statusOf([...list, lu()], rules), 'lineup');
+    eq(E.lineupState([...list, lu(['A'], ['B'])]).confirmed, { home: true, away: false });
+    eq(E.statusOf([...list, lu(['A'], ['B'])], rules), 'lineup');
   });
   test('5 минут на поле для игроков EA FC', () => {
     const lu = ev('lineup', null, 0, 0, { home: ['A', 'B'], away: [], ea_players: { home: ['A', 'B'], away: [] } });

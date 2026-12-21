@@ -392,7 +392,7 @@ function applyOps_(user, ops) {
     if (after && !before) m.lock_id = m.lock_name = '';
     if (after !== before) tableChanged = true;
     if (before && !after) reopened.push(no);
-    m.rev = Number(m.rev) + 1;
+    m.rev = Date.now();
   });
   saveMatches_(matches, nos);
   audit_(user, 'batch', { matches: nos, added: added.map(function (e) { return e.type + ':' + e.event_id; }), voided: voided.map(function (e) { return e.event_id; }), rejected: results.filter(function (r) { return !r.ok; }) });
@@ -452,7 +452,7 @@ function setLock_(user, no, force) {
     audit_(user, force ? 'force_lock' : 'lock', { match_no: no, from: m.lock_name });
     m.lock_id = user.id;
     m.lock_name = user.name;
-    m.rev = Number(m.rev) + 1;
+    m.rev = Date.now();
     saveMatches_(matches, [no]);
     dropCache_([no]);
   }
@@ -465,7 +465,7 @@ function unlock_(user, no) {
   if (m && m.lock_id && (m.lock_id === user.id || user.role === 'admin')) {
     audit_(user, 'unlock', { match_no: no, from: m.lock_name });
     m.lock_id = m.lock_name = '';
-    m.rev = Number(m.rev) + 1;
+    m.rev = Date.now();
     saveMatches_(matches, [no]);
     dropCache_([no]);
   }
@@ -546,11 +546,27 @@ function writeStandings_(tables) {
   writeRows_('standings', 2, rows);
 }
 
+// Запускать только руками из редактора, перед турниром: убирает тестовые матчи.
+// Старые листы не удаляет, а переименовывает; в расписании очищает только счёт закрытых в приложении матчей.
+function resetProtocols() {
+  var matches = readMatchRows_();
+  var closed = Object.keys(matches).filter(function (no) { return matches[no].state.status === 'closed'; }).map(Number);
+  Object.keys(matches).forEach(function (no) { matches[no].state = {}; });
+  if (closed.length) {
+    var sync = syncSchedule_(matches, closed);
+    if (!sync.ok) throw new Error('Расписание не очищено, сброс остановлен: ' + sync.message);
+  }
+  var stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  ['events', 'matches', 'standings', 'settings'].forEach(function (name) { sheet_(name).setName(name + '_' + stamp); });
+  setup();
+}
+
 // Запустить один раз из редактора: создаёт листы, запрашивает доступы и проверяет настройки.
 function setup() {
   Object.keys(SHEETS).forEach(sheet_);
   CacheService.getScriptCache().remove('config');
-  dropCache_();
+  dropCache_(Object.keys(RULES_DEFAULT.playoff).concat([13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]));
+  CacheService.getScriptCache().remove('source:0');
   var cfg = config_();
   var src = source_();
   console.log('Команд: ' + Object.keys(src.teams).length + ', позиций расписания: ' + src.schedule.length);

@@ -16,6 +16,7 @@ class Sheet {
   getMaxColumns() { return 26; }
   insertRowsAfter(_, n) { this.max += n; }
   setFrozenRows() {}
+  setName(n) { this.owner.sheets[n] = this; delete this.owner.sheets[this.name]; this.name = n; }
   getLastRow() {
     for (let i = this.rows.length; i > 0; i--) if ((this.rows[i - 1] || []).some((c) => c !== '' && c !== undefined)) return i;
     return 0;
@@ -59,9 +60,10 @@ class Sheet {
 export class Spreadsheet {
   constructor(sheets = {}) {
     this.sheets = Object.fromEntries(Object.entries(sheets).map(([n, rows]) => [n, new Sheet(n, rows)]));
+    for (const s of Object.values(this.sheets)) s.owner = this;
   }
   getSheetByName(n) { return this.sheets[n] || null; }
-  insertSheet(n) { return (this.sheets[n] = new Sheet(n)); }
+  insertSheet(n) { this.sheets[n] = new Sheet(n); this.sheets[n].owner = this; return this.sheets[n]; }
 }
 
 export function createBackend({ props, roster, quiet = false }) {
@@ -102,6 +104,7 @@ export function createBackend({ props, roster, quiet = false }) {
     get: (parameter) => JSON.parse(ctx.doGet({ parameter }).text),
     post: (body) => JSON.parse(ctx.doPost({ postData: { contents: typeof body === 'string' ? body : JSON.stringify(body) } }).text),
     setup: () => ctx.setup(),
+    reset: () => ctx.resetProtocols(),
   };
 }
 

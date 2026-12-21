@@ -229,8 +229,9 @@ function lineupState(events) {
   let confirmed = { home: false, away: false };
   for (const e of live(events)) {
     if (e.type === 'lineup') {
+      const same = (team) => Boolean(lineup) && JSON.stringify([lineup[team], lineup.ea_players[team]]) === JSON.stringify([e.data[team], e.data.ea_players[team]]);
+      confirmed = { home: confirmed.home && same('home'), away: confirmed.away && same('away') };
       lineup = e.data;
-      confirmed = { home: false, away: false };
     } else if (e.type === 'lineup_confirmed') {
       confirmed[e.team] = true;
     }
