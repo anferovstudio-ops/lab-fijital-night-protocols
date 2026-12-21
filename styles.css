@@ -78,6 +78,7 @@ a { color: var(--accent); }
 .steps a { padding: 0 7px; font-size: 13px; }
 .steps::-webkit-scrollbar { display: none; }
 .seg .btn { flex: 1; font-size: 14px; background: transparent; color: var(--muted); }
+.stages .btn { flex: 1 0 auto; padding: 0 8px; white-space: nowrap; }
 .seg .btn.on { background: var(--press); color: var(--text); }
 .seg .btn.yellow.on { background: var(--warn); color: #241a02; }
 .seg .btn.red.on { background: var(--bad); color: #250904; }

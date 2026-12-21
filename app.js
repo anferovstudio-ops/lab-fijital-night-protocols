@@ -10,7 +10,8 @@ const root = document.getElementById('app');
 
 let tickers = [];
 let mainBtn = null;
-let filterMine = false;
+let stage = null;
+let listScroll = 0;
 let drawPick = {};
 
 // ---------- Роутинг ----------
@@ -24,12 +25,26 @@ function route() {
 const go = (path) => { location.hash = `#/${path}`; };
 let listPath = 'schedule';
 
+let current = route();
+
 window.addEventListener('hashchange', () => {
+  const from = current;
+  if (from.name === 'schedule') listScroll = window.scrollY;
+  current = route();
   closeSheet();
   nextPoll = 0;
+  if (from.name === 'match' && from.no !== current.no) leaveMatch(from.no);
   render();
-  window.scrollTo(0, 0);
+  window.scrollTo(0, current.name === 'schedule' ? listScroll : 0);
 });
+
+// Между EA FC и футзалом группы замок не нужен: футзал может вести другой секретарь
+function leaveMatch(no) {
+  if (!store.boot || !api.isLeader(no)) return;
+  const tour = api.getTournament();
+  const m = tour.matches.find((x) => x.no === no);
+  if (m && !m.playoff && ['draft', 'ready'].includes(tour.states[no].status)) api.releaseLater(no);
+}
 
 // ---------- Отрисовка ----------
 
@@ -37,6 +52,8 @@ const ctx = {
   tick: (fn) => { tickers.push(fn); fn(); },
   main: (text, onClick) => { mainBtn = { text, onClick }; },
   go,
+  list: () => { stage = null; listScroll = 0; go('schedule'); },
+  tour: null,
   render: () => render(),
 };
 
@@ -125,6 +142,7 @@ function screen(r) {
   const tour = api.getTournament();
   if (r.name === 'match') {
     const match = tour.matches.find((m) => m.no === r.no);
+    ctx.tour = tour;
     return match ? matchScreen(match, r.step, ctx) : scheduleScreen(tour);
   }
   listPath = r.name;
@@ -169,7 +187,11 @@ function scheduleScreen(tour) {
     byNo[m.no] = { m, ea: false };
     byNo[m.eaNo] = { m, ea: true };
   }
-  const rows = store.boot.schedule.filter((r) => !filterMine || (byNo[r.no] && api.isMine(byNo[r.no].m.no)));
+  const group = tour.matches.filter((m) => !m.playoff);
+  const auto = group.some((m) => !tour.states[m.no].ea && tour.states[m.no].status !== 'closed') ? 'ea' : group.some((m) => tour.states[m.no].status !== 'closed') ? 'futsal' : 'playoff';
+  const active = stage || auto;
+  const stageOf = (r) => (r.no <= 12 ? 'ea' : r.no <= 24 ? 'futsal' : 'playoff');
+  const rows = store.boot.schedule.filter((r) => (active === 'mine' ? byNo[r.no] && api.isMine(byNo[r.no].m.no) : stageOf(r) === active));
   const block = (title, list) => list.length
     ? h('section', null, h('h2', null, title), list.map((r) => {
       const x = byNo[r.no];
@@ -179,10 +201,9 @@ function scheduleScreen(tour) {
     }))
     : null;
   return [
-    canLead ? h('div', { class: 'seg' },
-      button(t.filter.all, () => { filterMine = false; render(); }, filterMine ? '' : 'on'),
-      button(t.filter.mine, () => { filterMine = true; render(); }, filterMine ? 'on' : '')) : null,
-    rows.length ? null : h('p', { class: 'empty' }, t.filter.none),
+    h('div', { class: 'seg stages' }, ['ea', 'futsal', 'playoff'].concat(canLead ? ['mine'] : []).map((s) =>
+      button(t.stages[s], () => { stage = s === auto ? null : s; render(); window.scrollTo(0, 0); }, s === active ? 'on' : '', { 'aria-pressed': String(s === active) }))),
+    rows.length ? null : h('p', { class: 'empty' }, t.noMine),
     block(t.blocks.ea, rows.filter((r) => r.no <= 12)),
     block(t.blocks.futsal, rows.filter((r) => r.no > 12 && r.no <= 24)),
     block(t.blocks.playoff, rows.filter((r) => r.no > 24 && byNo[r.no])),
@@ -280,7 +301,10 @@ async function poll() {
   polling = true;
   let wait = inMatch ? (api.isLeader(r.no) ? 15000 : 5000) : 60000;
   try {
-    await (inMatch ? api.loadMatch(r.no) : api.loadBoot(10000));
+    if (inMatch) {
+      await api.loadMatch(r.no);
+      await api.loadBoot(60000);
+    } else await api.loadBoot(10000);
     loadError = null;
   } catch (err) {
     wait = Math.max(wait, 10000);
@@ -316,4 +340,6 @@ async function start() {
   setInterval(() => { for (const fn of tickers) fn(); }, 200);
   poll();
   api.flush();
+  api.drainReleases();
+  if (store.boot && current.name !== 'match') for (const m of store.boot.schedule) leaveMatch(m.no);
 }

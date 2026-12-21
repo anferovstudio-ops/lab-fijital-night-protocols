@@ -28,6 +28,7 @@ export const store = {
   queue: load('queue', []),
   rejected: load('rejected', []),
   lead: load('lead', {}),
+  releases: load('releases', []),
   online: true,
   fatal: null,
 };
@@ -183,11 +184,15 @@ export function getTournament() {
   return Object.assign(t, { states });
 }
 
-export const lockOf = (no) => (store.boot.states[no] || {}).lock || null;
+export function lockOf(no) {
+  const lock = (store.boot.states[no] || {}).lock || null;
+  return lock && lock.id === store.user.id && store.releases.includes(no) ? null : lock;
+}
 
+// Ведущего назначает сервер. Без сети матч берётся условно ('offline'), замок появится с первым событием
 export function isLeader(no) {
   const lock = lockOf(no);
-  return lock ? lock.id === store.user.id : Boolean(store.lead[no] && store.user.role !== 'viewer');
+  return lock ? lock.id === store.user.id : store.lead[no] === 'offline' && store.user.role !== 'viewer';
 }
 
 // ---------- Очередь ----------
@@ -246,7 +251,7 @@ export async function flush() {
       const st = data.states[no];
       store.boot.states[no] = st;
       if (store.matches[no]) store.matches[no].lock = st.lock;
-      if (st.status === 'closed' && !st.lock) store.lead[no] = false;
+      if (st.lock || st.status === 'closed') store.lead[no] = false;
     }
     if (data.sync && !data.sync.ok) store.rejected.push({ message: `Счёт не записан в расписание: ${data.sync.message}`, sync: true });
     save('queue', store.queue);
@@ -264,6 +269,7 @@ export async function flush() {
   } finally {
     flushing = false;
     if (store.queue.length) schedule(retryMs || 50);
+    drainReleases();
   }
 }
 
@@ -295,21 +301,26 @@ export function dropRejected() {
   changed('data');
 }
 
-window.addEventListener('online', () => { retryMs = 0; schedule(0); });
+window.addEventListener('online', () => { retryMs = 0; schedule(0); drainReleases(); });
 window.addEventListener('offline', () => setOnline(false));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) schedule(0); });
 
 // ---------- Действия ----------
 
 export async function takeLock(no, force) {
+  await draining;
+  setReleases(store.releases.filter((x) => x !== no));
+  let lead = false;
   try {
     const view = await post('lock', { match_no: no, force: Boolean(force) });
     epoch += 1;
     putMatch(view);
   } catch (err) {
-    if (err.code !== 'network' || lockOf(no)) throw err;
+    const lock = lockOf(no);
+    if (err.code !== 'network' || (lock && lock.id !== store.user.id)) throw err;
+    lead = 'offline';
   }
-  store.lead[no] = true;
+  store.lead[no] = lead;
   save('lead', store.lead);
   changed('data');
 }
@@ -322,6 +333,45 @@ export async function releaseLock(no) {
   store.lead[no] = false;
   putMatch(view);
   save('lead', store.lead);
+}
+
+function setReleases(list) {
+  store.releases = list;
+  save('releases', list);
+}
+
+// Освобождает матч в фоне: сначала должны уйти его события, без сети попытка повторится
+export function releaseLater(no) {
+  store.lead[no] = false;
+  save('lead', store.lead);
+  if (!store.releases.includes(no)) setReleases(store.releases.concat(no));
+  drainReleases();
+}
+
+let draining = null;
+let drainTimer = null;
+
+export function drainReleases() {
+  if (draining || !hasAuth()) return;
+  const no = store.releases.find((x) => !store.queue.some((op) => opMatch(op) === x));
+  if (no === undefined) return;
+  clearTimeout(drainTimer);
+  draining = unlockNow(no).then((ok) => {
+    draining = null;
+    drainTimer = setTimeout(drainReleases, ok ? 0 : 15000);
+  });
+}
+
+async function unlockNow(no) {
+  try {
+    const view = await post('unlock', { match_no: no });
+    epoch += 1;
+    setReleases(store.releases.filter((x) => x !== no));
+    putMatch(view);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export const isMine = (no) => no in store.lead || (lockOf(no) || {}).id === store.user.id;

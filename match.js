@@ -193,8 +193,7 @@ function eaStep(c) {
       if (!(await ask(t.ea.confirm(`${v.home}:${v.away}`), ea ? t.ea.save : t.ea.finish))) return;
       if (!(await c.emit('ea_score', { data: JSON.parse(JSON.stringify(v)) }))) return;
       draft.clear();
-      const next = defaultStep(E.statusOf(eventsOf(c.m.no), c.rules));
-      if (next !== 'ea') c.ctx.go(`m/${c.m.no}/${next}`);
+      if (c.m.playoff) c.ctx.go(`m/${c.m.no}/${defaultStep(E.statusOf(eventsOf(c.m.no), c.rules))}`);
     });
   }
   return [
@@ -205,7 +204,39 @@ function eaStep(c) {
       button(t.ea.pause, () => change(team, c.rules.ea.pausePenalty, true), 'small ghost wrap'),
       v.pause_penalties[team] ? h('small', { class: 'muted' }, t.ea.pauses(v.pause_penalties[team])) : null))),
     saved ? h('p', { class: 'ok center' }, `✓ ${t.ea.done}`) : null,
+    saved && waitsFutsal(c) ? betweenPanel(c) : null,
   ];
+}
+
+// ---------- Между EA FC и футзалом ----------
+// В группах сначала играются все матчи EA FC, футзал тех же пар идёт позже
+
+export function waitsFutsal(c) {
+  return !c.m.playoff && ['draft', 'ready'].includes(c.status);
+}
+
+function nextUp(c, drafted) {
+  const { matches, states } = c.ctx.tour;
+  const free = (m) => { const lock = lockOf(m.no); return !lock || lock.id === store.user.id; };
+  const group = matches.filter((m) => !m.playoff && free(m));
+  const ea = group.filter((m) => m.no !== c.m.no && ['new', 'lineup', 'ea'].includes(states[m.no].status));
+  const later = ea.filter((m) => m.eaNo > c.m.eaNo);
+  const next = later.find((m) => m.eaPlace === c.m.eaPlace) || later[0] || ea[0];
+  if (next) return { m: next, step: defaultStep(states[next.no].status), text: t.ea.next(next) };
+  const futsal = drafted ? c.m : group.find((m) => ['draft', 'ready'].includes(states[m.no].status));
+  return futsal ? { m: futsal, step: drafted ? 'futsal' : defaultStep(states[futsal.no].status), text: t.ea.nextFutsal(futsal) } : null;
+}
+
+function betweenPanel(c, drafted) {
+  const next = nextUp(c, drafted);
+  if (next) c.ctx.main(next.text, () => c.ctx.go(`m/${next.m.no}/${next.step}`));
+  const pickCards = c.status === 'draft';
+  return h('section', { class: 'card' },
+    h('h2', null, t.ea.later(c.m)),
+    drafted && next.m.no !== c.m.no ? button(t.ea.nextFutsal(c.m), () => c.ctx.go(`m/${c.m.no}/futsal`)) : null,
+    pickCards ? [h('p', { class: 'muted' }, t.ea.cards), button(t.ea.cardsNow, () => c.ctx.go(`m/${c.m.no}/draft`))] : null,
+    h('p', { class: 'muted' }, t.ea.free),
+    button(t.ea.list, () => c.ctx.list(), 'ghost'));
 }
 
 // ---------- Драфт ----------
@@ -216,7 +247,8 @@ function draftStep(c) {
   if (!E.eaScoreOf(c.events)) return h('p', { class: 'empty' }, t.draft.waitEa);
   const d = E.draftState(c.events, c.rules, firstPick[c.m.no]);
   const owner = (id) => (d.picks.find((p) => p.card === id) || {}).team;
-  if (d.done && c.edit && ['ready', 'draft'].includes(c.status)) c.ctx.main(t.draft.next2, () => c.ctx.go(`m/${c.m.no}/futsal`));
+  const between = d.done && c.edit && waitsFutsal(c);
+  if (d.done && c.edit && c.m.playoff && c.status === 'ready') c.ctx.main(t.draft.next2, () => c.ctx.go(`m/${c.m.no}/futsal`));
   return [
     d.needsManual
       ? h('div', { class: 'banner' }, h('p', null, t.draft.who), c.edit ? h('div', { class: 'row' }, SIDES.map((s) => button(c.m[s], () => { firstPick[c.m.no] = s; c.ctx.render(); }, 'primary'))) : null)
@@ -228,6 +260,7 @@ function draftStep(c) {
         h('b', null, card.title), h('small', null, card.hint), team ? h('em', null, c.m[team]) : d.done ? h('em', { class: 'muted' }, t.draft.left) : null);
     })),
     c.edit && d.picks.length && !E.currentHalf(c.events) ? button(t.draft.undo, () => c.cancel(d.picks[d.picks.length - 1].event_id), 'ghost') : null,
+    between ? betweenPanel(c, true) : null,
   ];
 }
 

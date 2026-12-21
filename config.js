@@ -5,5 +5,5 @@ export const CONFIG = {
   APPS_SCRIPT_URL: isLocal ? '/exec' : 'https://script.google.com/macros/s/AKfycbzPy6lNPv1sSQviY38UDvS2vg-nDpfFhgb8XopF7hrIB9eyDcM8NT7trcKoMNBIsT7m/exec',
   // Имя бота без @, README, шаг 3
   BOT_USERNAME: 'winterlabbot',
-  VERSION: '1.0.0',
+  VERSION: '1.1.0',
 };
