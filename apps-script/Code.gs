@@ -561,7 +561,7 @@ function resetProtocols() {
   setup();
 }
 
-// Запустить один раз из редактора: создаёт листы, запрашивает доступы и проверяет настройки.
+// Запускать из редактора после установки и после обновления кода: создаёт листы, запрашивает доступы и проверяет настройки. Данные не трогает.
 function setup() {
   if (!SpreadsheetApp.getActiveSpreadsheet()) throw new Error('Скрипт не привязан к таблице. Откройте таблицу «Протоколы» → Расширения → Apps Script и вставьте код там.');
   Object.keys(SHEETS).forEach(sheet_);
@@ -572,4 +572,5 @@ function setup() {
   var src = source_();
   console.log('Команд: ' + Object.keys(src.teams).length + ', позиций расписания: ' + src.schedule.length);
   console.log('BOT_TOKEN: ' + (cfg.secret ? 'есть' : 'НЕТ') + ', админов: ' + cfg.admins.length + ', секретарей: ' + cfg.secretaries.length + ', DEV_MODE: ' + cfg.dev);
+  setupReport_();
 }

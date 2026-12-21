@@ -16,6 +16,9 @@ class Sheet {
   getMaxColumns() { return 26; }
   insertRowsAfter(_, n) { this.max += n; }
   setFrozenRows() {}
+  setTabColor() {}
+  setColumnWidth() {}
+  setConditionalFormatRules(rules) { this.rules = rules; }
   setName(n) { this.owner.sheets[n] = this; delete this.owner.sheets[this.name]; this.name = n; }
   getLastRow() {
     for (let i = this.rows.length; i > 0; i--) if ((this.rows[i - 1] || []).some((c) => c !== '' && c !== undefined)) return i;
@@ -49,10 +52,16 @@ class Sheet {
         return range;
       },
       setValue(v) { return range.setValues([[v]]); },
+      clearContent() {
+        for (let i = 0; i < h; i++) for (let j = 0; j < w; j++) if (sheet.rows[row + i - 1]) sheet.rows[row + i - 1][col + j - 1] = '';
+        return range;
+      },
+      getDisplayValue: () => (sheet.rows[row - 1] || [])[col - 1] || '',
       getDisplayValues() {
         return Array.from({ length: h }, (_, i) => Array.from({ length: w }, (_, j) => (sheet.rows[row + i - 1] || [])[col + j - 1] || ''));
       },
     };
+    for (const m of ['setWrap', 'setVerticalAlignment', 'setFontWeight', 'setBackground', 'setFontColor']) range[m] = () => range;
     return range;
   }
 }
@@ -69,6 +78,7 @@ export class Spreadsheet {
 export function createBackend({ props, roster, quiet = false }) {
   const store = new Spreadsheet();
   const cache = new Map();
+  const triggers = [];
   const get = (k) => {
     const x = cache.get(k);
     return x && x.until > Date.now() ? x.v : null;
@@ -86,6 +96,15 @@ export function createBackend({ props, roster, quiet = false }) {
         return roster;
       },
       flush() {},
+      newConditionalFormatRule: () => {
+        const rule = {};
+        for (const m of ['whenFormulaSatisfied', 'setBackground', 'setRanges', 'build']) rule[m] = () => rule;
+        return rule;
+      },
+    },
+    ScriptApp: {
+      getProjectTriggers: () => triggers.map((name) => ({ getHandlerFunction: () => name })),
+      newTrigger: (name) => ({ timeBased: () => ({ everyMinutes: () => ({ create: () => triggers.push(name) }) }) }),
     },
     CacheService: { getScriptCache: () => ({ get, put, putAll: (o, sec) => Object.entries(o).forEach(([k, v]) => put(k, v, sec)), remove: (k) => cache.delete(k) }) },
     PropertiesService: { getScriptProperties: () => ({ getProperties: () => ({ ...props }) }) },
@@ -97,14 +116,16 @@ export function createBackend({ props, roster, quiet = false }) {
     },
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (text) => ({ text, setMimeType() { return this; } }) },
   });
-  for (const f of ['Engine.gs', 'Code.gs']) vm.runInContext(readFileSync(new URL(`../apps-script/${f}`, import.meta.url), 'utf8'), ctx, { filename: f });
+  for (const f of ['Engine.gs', 'Code.gs', 'Report.gs']) vm.runInContext(readFileSync(new URL(`../apps-script/${f}`, import.meta.url), 'utf8'), ctx, { filename: f });
   return {
     store,
     cache,
+    triggers,
     get: (parameter) => JSON.parse(ctx.doGet({ parameter }).text),
     post: (body) => JSON.parse(ctx.doPost({ postData: { contents: typeof body === 'string' ? body : JSON.stringify(body) } }).text),
     setup: () => ctx.setup(),
     reset: () => ctx.resetProtocols(),
+    report: () => ctx.refreshReport(),
   };
 }
 

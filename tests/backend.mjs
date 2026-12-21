@@ -178,6 +178,54 @@ const tests = {
     assert.equal(Object.keys(be.store.sheets).filter((n) => n.startsWith('events_')).length, 1);
     allOk(batch('sec1', [ev(13, 'foul', 'home')]));
   },
+  'листы для чтения: матчи, ход, составы, группы'() {
+    const text = (name) => be.store.sheets[name].rows.filter((r) => r.some(Boolean));
+    be.setup();
+    be.setup();
+    assert.deepEqual(be.triggers, ['refreshReport']);
+    assert.deepEqual([text('Матчи').length, text('Ход матчей').length, text('Составы').length, text('Группы').length], [17, 1, 1, 9]);
+
+    const [a, b, c, d, e] = ['Абрикосов', 'Берёзкин', 'Виноградов', 'Гранатов', 'Дубов'].map((n) => `${n} Тест А`);
+    const x = (n) => `${n} Тест Г`;
+    const away = ['Абрикосов', 'Берёзкин', 'Виноградов', 'Гранатов', 'Дубов'].map(x);
+    const p = (half, action) => ev(13, 'period', null, { half, clock_sec: action === 'end' ? 450 : 0, data: { action } });
+    const miss = ev(13, 'goal', 'away', { half: 1, clock_sec: 30, player: x('Дубов') });
+    const technical = JSON.stringify(['events', 'matches'].map((n) => be.store.sheets[n].rows[0]));
+    allOk(batch('sec1', [
+      ev(13, 'lineup', null, { data: { home: [a, b, c, d, e], away, ea_players: { home: [a, b, c, d], away: away.slice(0, 4) } } }),
+      ev(13, 'lineup_confirmed', 'home'), ev(13, 'ea_score', null, { data: { home: 3, away: 1 } }), ev(13, 'card_pick', 'home', { data: { card: 'double' } }),
+      p(1, 'start'), miss, ev(13, 'goal', 'home', { half: 1, clock_sec: 75, player: a }),
+      ev(13, 'card_play', 'home', { half: 1, clock_sec: 200, data: { card: 'double' } }), ev(13, 'goal', 'home', { half: 1, clock_sec: 210, player: a }),
+      ev(13, 'foul', 'away', { half: 1, clock_sec: 220, player: x('Берёзкин') }), ev(13, 'yellow', 'away', { half: 1, clock_sec: 220, player: x('Берёзкин') }),
+      p(1, 'end'), p(2, 'start'), ev(13, 'goal', 'away', { half: 2, clock_sec: 5, player: b, data: { own_goal: true } }), p(2, 'end'),
+      ev(13, 'note', 'away', { half: 2, clock_sec: 450, data: { text: '=1+1', protest: true } }), ev(13, 'sign', 'home'), ev(13, 'sign', 'away'), ev(13, 'close'),
+    ]));
+    allOk(batch('admin', [{ op: 'void', match_no: 13, event_id: miss.event.event_id }]));
+    be.report();
+
+    const m = Object.fromEntries(text('Матчи')[0].map((k, i) => [k, text('Матчи')[1][i]]));
+    assert.deepEqual([m['№'], m['Этап'], m['Команда 1'], m['Статус'], m['EA FC'], m['Счёт'], m['Победитель'], m['Очки']], ['13', 'Группа A', '30m', 'Закрыт', '3:1', '7:1', '30m', '3 – 0']);
+    assert.equal(m['Голы команды 1'].split('\n')[0], 'Абрикосов Тест');
+    assert.ok(m['Голы команды 1'].includes('Абрикосов Тест (за два)') && m['Голы команды 1'].includes('автогол'), m['Голы команды 1']);
+    assert.deepEqual([m['Голы команды 2'], m['Фолы, 1-й тайм'], m['Фолы, 2-й тайм'], m['Подписи']], ['', '0 – 1', '0 – 0', '30m\nБроуки']);
+    assert.ok(m['Сыгранные карточки'].includes('«Двойной гол»') && m['Предупреждения и удаления'].includes('Берёзкин Тест, Броуки') && m['Заметки и протесты'].includes('Протест: =1+1'));
+
+    const log = text('Ход матчей').slice(1);
+    assert.ok(!log.some((r) => r[6] === x('Дубов')), 'отменённый гол не должен попасть в ход матча');
+    assert.deepEqual(log.find((r) => r[5] === 'Гол, за два').slice(0, 8), ['13', '30m – Броуки', '1', '3:30', '30m', 'Гол, за два', a, '6:1']);
+    const squad = text('Составы').slice(1);
+    assert.equal(squad.length, 10);
+    assert.deepEqual(squad[0].slice(2, 9), ['30m', a, 'да', 'да', '2', '', '']);
+    assert.deepEqual([squad[0][10], squad[5][10], squad[6][7]], ['да', 'нет', '1']);
+    assert.deepEqual(text('Группы')[1].slice(0, 4), ['A', '1', '30m', '1']);
+    assert.equal(JSON.stringify(['events', 'matches'].map((n) => be.store.sheets[n].rows[0])), technical);
+
+    be.store.sheets['Матчи'].rows[1][3] = 'метка';
+    be.report();
+    assert.equal(be.store.sheets['Матчи'].rows[1][3], 'метка', 'без изменений лист не переписывается');
+    be.reset();
+    assert.deepEqual([text('Матчи')[1][5], text('Ход матчей').length, text('Составы').length], ['Не начат', 1, 1]);
+  },
   'настройка перекрывает rules.json'() {
     act('admin', 'setSetting', { key: 'cardsEnabled', value: false });
     assert.equal(boot().data.tournament.rules.cardsEnabled, false);
