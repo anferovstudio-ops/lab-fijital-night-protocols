@@ -124,6 +124,8 @@ export async function loadBoot(maxAgeMs = 0) {
   const data = await get({ action: 'bootstrap' });
   if (started !== epoch) return;
   bootAt = Date.now();
+  // Зрителю сервер отдаёт урезанные матчи, после смены роли их нужно загрузить заново
+  if (store.user && store.user.role !== data.user.role) store.matches = {};
   store.user = data.user;
   setTournament(data.tournament);
 }

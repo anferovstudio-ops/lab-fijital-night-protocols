@@ -63,10 +63,21 @@ export async function run(rules) {
   test('двойной гол: гол до карточки в ту же секунду не удваивается', () => {
     eq(E.scoreOf([ea(0, 0), start(1), goal('home', 1, 200), play('home', 'double', 1, 200)], rules).home, 1);
   });
-  test('двойной гол переходит через перерыв по игровым часам', () => {
+  test('карточка сгорает в перерыве, красная переходит во второй тайм', () => {
+    const base = [ea(0, 0), start(1), play('home', 'double', 1, 430), ev('red', 'away', 1, 430, {}, { player: 'X' })];
+    const kinds = (list, sec, r = rules) => E.activeEffects(list, sec, r).map((x) => x.kind).sort();
+    eq(kinds(base, 440), ['card', 'red']);
+    eq(kinds([...base, end(1)], 450), ['red']);
+    eq(kinds([...base, end(1), start(2)], 10), ['red']);
+    eq(E.scoreOf([...base, goal('home', 1, 445), end(1), start(2)], rules).home, 2);
+    eq(E.scoreOf([...base, end(1), start(2), goal('home', 2, 5)], rules).home, 1);
+  });
+  test('карточка переходит через перерыв, если правило выключено', () => {
+    const carry = Object.assign({}, rules, { cards: Object.assign({}, rules.cards, { burnAtHalf: false }) });
     const base = [ea(0, 0), start(1), play('home', 'double', 1, 430), end(1), start(2)];
-    eq(E.scoreOf([...base, goal('home', 2, 39)], rules).home, 2);
-    eq(E.scoreOf([...base, goal('home', 2, 40)], rules).home, 1);
+    eq(E.scoreOf([...base, goal('home', 2, 39)], carry).home, 2);
+    eq(E.scoreOf([...base, goal('home', 2, 40)], carry).home, 1);
+    eq(E.activeEffects(base, 10, carry).length, 1);
   });
   test('сценарий 10.2: 3:1, «Двойной гол» и два гола за 50 секунд', () => {
     eq(E.scoreOf([ea(3, 1), start(1), play('away', 'double', 1, 210), goal('away', 1, 230), goal('away', 1, 255)], rules), { home: 3, away: 5 });

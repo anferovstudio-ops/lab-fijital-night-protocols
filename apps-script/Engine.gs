@@ -18,6 +18,7 @@ var RULES_DEFAULT = {
   "cards": {
     "perHalf": 1,
     "perTeam": 2,
+    "burnAtHalf": true,
     "notBeforeSec": 180,
     "alertBeforeEndSec": 5,
     "set": [
@@ -97,14 +98,14 @@ function goalDetails(events, rules) {
   for (const e of ev) {
     if (e.type === 'card_play' && e.data.card === 'double') {
       const from = gameTime(events, e.half, e.clock_sec, rules);
-      windows.push({ team: e.team, from, to: from + cardRule(rules, 'double').sec });
+      windows.push({ team: e.team, half: e.half, from, to: from + cardRule(rules, 'double').sec });
     }
     const isGoal = e.type === 'goal' || (e.type === 'ten_m' && e.data.scored);
     if (!isGoal) continue;
     const own = Boolean(e.data.own_goal);
     const team = own ? other(e.team) : e.team;
     const t = gameTime(events, e.half, e.clock_sec, rules);
-    const doubled = (!own || rules.futsal.ownGoalDoubles) && windows.some((w) => w.team === team && t >= w.from && t < w.to);
+    const doubled = (!own || rules.futsal.ownGoalDoubles) && windows.some((w) => w.team === team && t >= w.from && t < w.to && (w.half === e.half || !rules.cards.burnAtHalf));
     const value = doubled ? 2 : 1;
     score[team] += value;
     goals.push({ event_id: e.event_id, team, player: e.player, own, value, time: t, half: e.half, clock_sec: e.clock_sec, score: { home: score.home, away: score.away } });
@@ -160,7 +161,7 @@ function activeEffects(events, nowClockSec, rules) {
       const sec = cardRule(rules, e.data.card).sec;
       if (!sec) continue;
       const from = gameTime(events, e.half, e.clock_sec, rules);
-      effects.push({ id: e.event_id, kind: 'card', card: e.data.card, variant: e.data.variant || null, target_player: e.data.target_player || null, team: e.team, from, to: from + sec });
+      effects.push({ id: e.event_id, kind: 'card', half: e.half, card: e.data.card, variant: e.data.variant || null, target_player: e.data.target_player || null, team: e.team, from, to: from + sec });
     } else if (e.type === 'red') {
       const from = gameTime(events, e.half, e.clock_sec, rules);
       const red = { id: e.event_id, kind: 'red', team: e.team, target_player: e.player, from, to: from + rules.futsal.redSec };
@@ -174,8 +175,10 @@ function activeEffects(events, nowClockSec, rules) {
       if (conceding.length > activeReds(goal.team).length) conceding[0].to = goal.time;
     }
   }
+  // Карточка сгорает со свистком на перерыв, удаление переходит во второй тайм
+  const burned = (x) => x.kind === 'card' && rules.cards.burnAtHalf && ev.some((e) => e.type === 'period' && e.data.action === 'end' && e.half === x.half);
   return effects
-    .filter((x) => now >= x.from && now < x.to)
+    .filter((x) => now >= x.from && now < x.to && !burned(x))
     .map((x) => Object.assign({}, x, { remaining: x.to - now }))
     .sort((a, b) => a.remaining - b.remaining);
 }
@@ -358,7 +361,8 @@ function statusOf(events, rules) {
 function matchSummary(events, rules) {
   const status = statusOf(events, rules);
   const result = resultOf(events, rules);
-  return { status, ea: eaScoreOf(events), result, text: resultText(result), signs: signsOf(events) };
+  const goals = goalDetails(events, rules).map((g) => ({ team: g.team, player: g.player, own: g.own, value: g.value }));
+  return { status, ea: eaScoreOf(events), result, text: resultText(result), signs: signsOf(events), goals };
 }
 
 // ---------- Расписание, таблицы, плей-офф ----------

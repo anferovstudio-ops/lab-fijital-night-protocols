@@ -17,6 +17,7 @@
   "cards": {
     "perHalf": 1,
     "perTeam": 2,
+    "burnAtHalf": true,
     "notBeforeSec": 180,
     "alertBeforeEndSec": 5,
     "set": [

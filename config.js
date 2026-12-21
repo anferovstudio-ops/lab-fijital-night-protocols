@@ -7,5 +7,5 @@ export const CONFIG = {
   BOT_USERNAME: 'winterlabbot',
   // После этого времени обнуление протоколов спрашивает строже
   START: '2026-12-21T22:00:00+03:00',
-  VERSION: '1.2.0',
+  VERSION: '1.3.0',
 };

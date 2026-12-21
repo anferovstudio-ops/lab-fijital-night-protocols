@@ -5,6 +5,7 @@ import * as api from './api.js';
 import { h, button, ask, guard, toast, copy, closeSheet, keepAwake, mmss, shortName } from './ui.js';
 import { matchScreen, defaultStep, forgetScreens } from './match.js';
 import { accessSection, resetSection, refreshAccess } from './admin.js';
+import { homeScreen, watchScreen, scorersScreen } from './viewer.js';
 
 const { store } = api;
 const root = document.getElementById('app');
@@ -14,13 +15,17 @@ let mainBtn = null;
 let stage = null;
 let listScroll = 0;
 let drawPick = {};
+let asGuest = false;
+
+// Админ и секретарь могут посмотреть на приложение глазами зрителя
+const isGuest = () => Boolean(store.user) && (store.user.role === 'viewer' || asGuest);
 
 // ---------- Роутинг ----------
 
 function route() {
   const parts = location.hash.replace(/^#\/?/, '').split('/');
   if (parts[0] === 'm') return { name: 'match', no: Number(parts[1]), step: parts[2] || null };
-  return { name: ['groups', 'playoff', 'admin', 'me'].includes(parts[0]) ? parts[0] : 'schedule' };
+  return { name: ['all', 'groups', 'playoff', 'scorers', 'admin', 'me'].includes(parts[0]) ? parts[0] : 'schedule' };
 }
 
 const go = (path) => { location.hash = `#/${path}`; };
@@ -88,7 +93,7 @@ function render() {
   root.replaceChildren(
     h('header', { class: 'top' },
       back && !nativeBack ? button('‹', back, 'icon', { 'aria-label': t.back }) : null,
-      h('div', { class: 'brand' }, h('b', null, t.app), h('small', null, t.event)),
+      h('div', { class: 'brand' }, h('b', null, t.event), h('small', null, isGuest() || !store.user ? t.guest : t.staff)),
       syncPill()),
     ...banners(),
     h('main', null, nodes),
@@ -105,7 +110,7 @@ function render() {
 function syncPill() {
   const n = store.queue.length;
   const state = !store.online ? 'off' : n ? 'wait' : 'ok';
-  const text = !store.online ? (n ? t.sync.offlineQueue(n) : t.sync.offline) : n ? t.sync.queue(n) : t.sync.ok;
+  const text = !store.online ? (n ? t.sync.offlineQueue(n) : t.sync.offline) : n ? t.sync.queue(n) : isGuest() ? t.watch.sync : t.sync.ok;
   return h('span', { class: `sync ${state}`, id: 'sync', role: 'status' }, text);
 }
 
@@ -145,16 +150,24 @@ function screen(r) {
   if (r.name === 'match') {
     const match = tour.matches.find((m) => m.no === r.no);
     ctx.tour = tour;
-    return match ? matchScreen(match, r.step, ctx) : scheduleScreen(tour);
+    if (match) return isGuest() ? watchScreen(match, ctx) : matchScreen(match, r.step, ctx);
+    return scheduleScreen(tour);
   }
   listPath = r.name;
-  const body = { schedule: scheduleScreen, groups: groupsScreen, playoff: playoffScreen, admin: adminScreen }[r.name](tour);
+  if (isGuest()) {
+    const body = {
+      schedule: () => homeScreen(tour), all: () => scheduleScreen(tour), scorers: () => scorersScreen(tour),
+    }[r.name] || (() => [groupsScreen(tour), playoffScreen(tour)]);
+    return [tabs(r.name), body(), asGuest ? button(t.watch.asStaff, () => { asGuest = false; go('schedule'); render(); }, 'primary') : null];
+  }
+  const body = { schedule: scheduleScreen, groups: groupsScreen, playoff: playoffScreen, admin: adminScreen, all: scheduleScreen, scorers: scorersScreen }[r.name](tour);
   return [tabs(r.name), body];
 }
 
 function tabs(active) {
-  const names = ['schedule', 'groups', 'playoff'].concat(store.user.role === 'admin' ? ['admin'] : []);
-  return h('nav', { class: 'tabs' }, names.map((n) => h('a', { href: `#/${n}`, class: n === active ? 'on' : '' }, t.tabs[n])));
+  const names = isGuest() ? Object.keys(t.watch.tabs) : ['schedule', 'groups', 'playoff'].concat(store.user.role === 'admin' ? ['admin'] : []);
+  const titles = isGuest() ? t.watch.tabs : t.tabs;
+  return h('nav', { class: 'tabs' }, names.map((n) => h('a', { href: `#/${n}`, class: n === active ? 'on' : '' }, titles[n])));
 }
 
 function outsideScreen() {
@@ -165,7 +178,7 @@ function outsideScreen() {
 // ---------- Расписание ----------
 
 function badge(status) {
-  return h('span', { class: `badge s-${status}` }, t.status[status]);
+  return h('span', { class: `badge s-${status}` }, (isGuest() && t.watch.status[status]) || t.status[status]);
 }
 
 function matchCard(row, m, st, isEa) {
@@ -179,11 +192,11 @@ function matchCard(row, m, st, isEa) {
   return h('a', { class: 'match', href: `#/m/${m.no}/${isEa && st.ea ? 'ea' : defaultStep(st.status)}` },
     h('div', { class: 'match-top' }, h('span', null, `№ ${row.no} · ${row.time} · ${row.place}`), badge(status)),
     side('home'), side('away'),
-    st.lock && !isEa ? h('small', { class: 'muted' }, t.match.ledBy(st.lock.name)) : null);
+    st.lock && !isEa && !isGuest() ? h('small', { class: 'muted' }, t.match.ledBy(st.lock.name)) : null);
 }
 
 function scheduleScreen(tour) {
-  const canLead = store.user.role !== 'viewer';
+  const canLead = !isGuest();
   const byNo = {};
   for (const m of tour.matches) {
     byNo[m.no] = { m, ea: false };
@@ -210,6 +223,7 @@ function scheduleScreen(tour) {
     block(t.blocks.futsal, rows.filter((r) => r.no > 12 && r.no <= 24)),
     block(t.blocks.playoff, rows.filter((r) => r.no > 24 && byNo[r.no])),
     block(t.blocks.award, rows.filter((r) => !byNo[r.no])),
+    canLead ? button(t.watch.asGuest, () => { asGuest = true; render(); window.scrollTo(0, 0); }, 'ghost') : null,
     h('p', { class: 'foot' }, h('a', { href: '#/me' }, t.tabs.me)),
   ];
 }
@@ -303,7 +317,8 @@ async function poll() {
   if (r.name === 'me' && store.boot) return;
   const inMatch = r.name === 'match' && store.boot;
   polling = true;
-  let wait = inMatch ? (api.isLeader(r.no) ? 15000 : 5000) : 60000;
+  // Зрителей может быть много, а Google держит до 30 запросов одновременно: место нужно секретарям
+  let wait = !inMatch ? (isGuest() ? 30000 : 60000) : isGuest() ? 20000 : api.isLeader(r.no) ? 15000 : 5000;
   try {
     if (inMatch) {
       await api.loadMatch(r.no);

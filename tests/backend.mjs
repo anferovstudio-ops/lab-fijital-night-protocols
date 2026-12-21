@@ -76,7 +76,7 @@ const tests = {
     assert.equal(batch('sec2', [v]).data.results[0].code, 'forbidden');
     const d = allOk(batch('admin', [v]));
     assert.equal(d.states[13].result.home, 0);
-    const events = be.get({ action: 'match', no: '13', initData: init.viewer }).data.events;
+    const events = be.get({ action: 'match', no: '13', initData: init.sec2 }).data.events;
     assert.equal(events.length, 1);
     assert.equal(events[0].voided_by, '100');
   },
@@ -93,7 +93,7 @@ const tests = {
     assert.equal(be.get({ action: 'match', no: '13', rev: String(a.rev), initData: init.viewer }).data.unchanged, true);
     allOk(batch('sec1', [ev(13, 'foul', 'home')]));
     assert.equal(be.get({ action: 'match', no: '13', rev: String(a.rev), initData: init.viewer }).data.events.length, 1);
-    assert.equal(boot().data.tournament.states[13].lock.id, '201');
+    assert.equal(boot('sec2').data.tournament.states[13].lock.id, '201');
   },
   'закрытие: строки 1 и 13 заполнены текстом, таблица A пересчитана, ручные записи целы'() {
     row(14)[8] = '2:2 вручную';
@@ -177,6 +177,23 @@ const tests = {
     assert.deepEqual([Object.keys(t.states).length, t.rules.cardsEnabled], [0, true]);
     assert.equal(Object.keys(be.store.sheets).filter((n) => n.startsWith('events_')).length, 1);
     allOk(batch('sec1', [ev(13, 'foul', 'home')]));
+  },
+  'зритель видит голы и ход матча, но не секретарей, протесты и отмены'() {
+    const wrong = ev(13, 'goal', 'home', { half: 1, clock_sec: 9, player: 'Ошибка' });
+    allOk(batch('sec1', [ev(13, 'ea_score', null, { data: { home: 1, away: 0 } }), ev(13, 'period', null, { half: 1, data: { action: 'start' } }), wrong,
+      ev(13, 'goal', 'away', { half: 1, clock_sec: 20, player: 'Иванов Иван Тест' }), ev(13, 'note', 'home', { data: { text: 'секрет', protest: true } })]));
+    allOk(batch('sec1', [{ op: 'void', match_no: 13, event_id: wrong.event.event_id }]));
+    const view = (who) => be.get({ action: 'match', no: '13', initData: init[who] }).data;
+    for (let i = 0; i < 2; i++) {
+      const text = JSON.stringify([view('viewer'), boot('viewer').data.tournament.states]);
+      assert.ok(!/test_sec1|author|секрет|Ошибка/.test(text), text);
+      assert.deepEqual(view('viewer').events.map((e) => e.type), ['ea_score', 'period', 'goal']);
+      assert.equal(view('sec2').events.length, 5);
+      assert.equal(view('sec2').lock.name, '@test_sec1');
+      assert.equal(boot('sec2').data.tournament.states[13].lock.name, '@test_sec1');
+    }
+    assert.deepEqual(boot('viewer').data.tournament.states[13].goals, [{ team: 'away', player: 'Иванов Иван Тест', own: false, value: 1 }]);
+    assert.equal(be.get({ action: 'match', no: '13', rev: String(view('viewer').rev), initData: init.viewer }).data.unchanged, true);
   },
   'доступ: админ добавляет и убирает людей'() {
     const access = (who, payload) => act(who, payload ? 'setAccess' : 'getAccess', payload || {});

@@ -19,8 +19,9 @@ function doGet(e) {
   return respond_(function () {
     var p = e.parameter;
     var user = auth_(p.initData, p.dev);
-    if (p.action === 'bootstrap') return { user: user, tournament: bootstrap_() };
-    if (p.action === 'match') return matchView_(matchNo_(p.no), p.rev);
+    var hide = user.role === 'viewer';
+    if (p.action === 'bootstrap') return { user: user, tournament: hide ? publicBoot_(bootstrap_()) : bootstrap_() };
+    if (p.action === 'match') return hide ? publicMatch_(matchView_(matchNo_(p.no), p.rev)) : matchView_(matchNo_(p.no), p.rev);
     throw fail_('bad_action', 'Неизвестное действие');
   });
 }
@@ -314,6 +315,20 @@ function matchView_(no, rev) {
     return Object.assign({ no: no, events: events }, row ? matchPublic_(row) : { rev: 0, lock: null, status: 'new' });
   });
   return rev !== undefined && String(view.rev) === String(rev) ? { no: no, rev: view.rev, unchanged: true } : view;
+}
+
+// Зрителям не нужны имена секретарей, протесты, заметки и отменённые события
+function publicBoot_(t) {
+  Object.keys(t.states).forEach(function (no) { t.states[no].lock = null; });
+  return t;
+}
+
+function publicMatch_(view) {
+  if (view.unchanged) return view;
+  view.lock = null;
+  view.events = view.events.filter(function (e) { return !e.voided_by && e.type !== 'note'; });
+  view.events.forEach(function (e) { delete e.author_id; delete e.author_name; });
+  return view;
 }
 
 function matchNo_(v) {

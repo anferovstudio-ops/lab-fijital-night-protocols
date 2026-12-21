@@ -43,7 +43,7 @@ a { color: var(--accent); }
 .top { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 6px 0; background: var(--bg); }
 .brand { display: grid; line-height: 1.15; margin-right: auto; }
 .brand small { font-size: 11px; color: var(--muted); }
-.sync { font-size: 12px; padding: 5px 10px; border-radius: 99px; background: var(--card); color: var(--muted); }
+.sync { flex: none; font-size: 12px; padding: 5px 10px; border-radius: 99px; background: var(--card); color: var(--muted); }
 .sync.wait { color: var(--warn); }
 .sync.off { background: var(--bad); color: #250904; font-weight: 600; }
 
@@ -194,3 +194,22 @@ div.lead.mine span { color: var(--accent); font-weight: 600; }
 .toast.bad { background: var(--bad); color: #250904; border-radius: var(--radius); }
 
 @media (prefers-reduced-motion: reduce) { .event { transition: none; } }
+
+/* Зритель */
+.side small { display: block; font-size: 13px; font-weight: 400; color: var(--muted); }
+.board .score-line { font-size: 18px; }
+.board .score-line b { font-size: 44px; line-height: 1.1; }
+.parts { border-top: 1px solid var(--line); padding-top: 8px; }
+.moments { gap: 0; padding: 6px 14px; }
+.moment { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.moment:first-child { border-top: 0; }
+.moment > div:first-child { min-width: 0; }
+.moment small { display: block; font-size: 13px; color: var(--muted); }
+.moment small:empty { display: none; }
+.moment .at { flex: none; text-align: center; min-width: 56px; font-variant-numeric: tabular-nums; }
+.moment.away { flex-direction: row-reverse; text-align: right; }
+.moment.goal b { color: var(--accent); }
+.moment.goal .at b { font-size: 20px; }
+.moment.ev-yellow span { color: var(--warn); }
+.moment.ev-red span { color: var(--bad); }
+.moment.middle { justify-content: center; font-size: 14px; color: var(--muted); }

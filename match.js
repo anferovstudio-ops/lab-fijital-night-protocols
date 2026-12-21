@@ -523,7 +523,7 @@ function moreSheet(c) {
 
 // ---------- Лента ----------
 
-function describe(c, e, goals) {
+export function describe(c, e, goals) {
   const f = t.feed;
   const d = e.data;
   switch (e.type) {
